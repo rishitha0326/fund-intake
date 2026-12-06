@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from database import get_db, init_db
 from models import Fund, Holding, Investor
 from money import from_cents
-from routers import documents
+from routers import documents, review
 
 
 @asynccontextmanager
@@ -27,6 +27,7 @@ app.add_middleware(
 )
 
 app.include_router(documents.router)
+app.include_router(review.router)
 
 
 @app.get("/health")

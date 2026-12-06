@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Review from './Review.jsx'
 
 const API = 'http://127.0.0.1:8000'
 
@@ -108,7 +109,7 @@ function Upload() {
     try {
       const r = await fetch(`${API}/documents`, { method: 'POST', body: form })
       const body = await r.json()
-      if (r.status === 201) setResult(`Uploaded: ${body.filename}`)
+      if (r.status === 202) setResult(`Uploaded: ${body.filename} (processing in the background)`)
       else if (r.status === 409)
         setResult(`Duplicate: this file was already uploaded (existing document #${body.existing_document_id})`)
       else if (r.status === 422) setResult(`Rejected: ${body.detail}`)
@@ -205,7 +206,7 @@ export default function App() {
         {page === 'clients' && <Clients />}
         {page === 'dashboard' && <Placeholder title="Dashboard" />}
         {page === 'upload' && <Upload />}
-        {page === 'review' && <Placeholder title="Review" />}
+        {page === 'review' && <Review api={API} />}
       </main>
     </div>
   )

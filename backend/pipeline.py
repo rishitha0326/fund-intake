@@ -48,7 +48,7 @@ class Stop(Exception):
 
 
 class PipelineNotAllowed(Exception):
-    """The document cannot be reprocessed (it has posted transactions)."""
+    """The document cannot be reprocessed (posted, rejected or edited rows; services.review_lock)."""
 
 
 def _now() -> datetime:
@@ -164,6 +164,8 @@ def _delete_drafts(db: Session, doc: Document) -> None:
 
 def step_create_drafts(db: Session, doc: Document) -> None:
     """Replace the document's drafts in one transaction: all new rows or none."""
+    if (lock := services.review_lock(db, doc)):  # a reviewer acted while this run was going
+        raise Stop(f"refused: document {lock}")
     drafts = build_drafts(doc.doc_type, flatten_for_validation(json.loads(doc.extraction_json)),
                           holding_id=doc.holding_id, round_id=doc.round_id)
     try:
@@ -210,7 +212,8 @@ def _set_step(db: Session, doc: Document, step: str) -> None:
 
 def _record_stop(db: Session, doc: Document, reason: str) -> None:
     now = _now()
-    _delete_drafts(db, doc)
+    if services.review_lock(db, doc) is None:  # reviewed rows are never removed (Part 9)
+        _delete_drafts(db, doc)
     services._reconcile_alerts(db, doc, ("pipeline_error",), [], now)
     if doc.status in ("uploaded", "processing"):  # never left mid-pipeline
         doc.status = "needs_review"
@@ -239,6 +242,13 @@ def _record_error(db: Session, document_id: int, error: BaseException) -> None:
 
 
 def _run_steps(db: Session, doc: Document, steps: tuple[str, ...]) -> None:
+    if (lock := services.review_lock(db, doc)):  # posted or reviewed rows: touch nothing
+        doc.pipeline_stop_reason = f"refused: document {lock}"
+        doc.pipeline_finished_at = _now()
+        if doc.status in ("uploaded", "processing"):
+            doc.status = "needs_review"
+        db.commit()
+        return
     try:
         for step in steps:
             _set_step(db, doc, step)
@@ -283,8 +293,8 @@ def finalize(db: Session, doc: Document) -> None:
 
 
 def check_can_reprocess(db: Session, doc: Document) -> None:
-    if services._has_posted_transactions(db, doc):
-        raise PipelineNotAllowed(f"Document {doc.id} has posted transactions and cannot be reprocessed.")
+    if (lock := services.review_lock(db, doc)):
+        raise PipelineNotAllowed(f"Document {doc.id} {lock} and cannot be reprocessed.")
 
 
 def queue(db: Session, doc: Document) -> None:

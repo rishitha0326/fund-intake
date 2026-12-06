@@ -11,7 +11,7 @@ import config
 import pipeline
 import storage
 from database import get_db
-from models import TXN_STATUSES, Alert, Document, DocumentPage, Statement, Transaction
+from models import TXN_STATUSES, TXN_TYPES, Alert, Document, DocumentPage, Statement, Transaction
 from money import from_cents
 from pydantic import BaseModel
 
@@ -124,7 +124,10 @@ def _transaction(t: Transaction) -> dict:
         "source_quote": t.source_quote,
         "posted_at": t.posted_at,
         "posted_by": t.posted_by,
+        "reviewed_by": t.reviewed_by,
+        "rejected_reason": t.rejected_reason,
         "created_at": t.created_at,
+        "updated_at": t.updated_at,
     }
 
 
@@ -137,7 +140,14 @@ def _statement(s: Statement) -> dict:
         "ending_capital_cents": s.ending_capital_cents,
         "contributions_to_date_cents": s.contributions_to_date_cents,
         "distributions_to_date_cents": s.distributions_to_date_cents,
+        "ending_capital": _money(s.ending_capital_cents),
+        "contributions_to_date": _money(s.contributions_to_date_cents),
+        "distributions_to_date": _money(s.distributions_to_date_cents),
         "status": s.status,
+        "posted_at": s.posted_at,
+        "posted_by": s.posted_by,
+        "reviewed_by": s.reviewed_by,
+        "rejected_reason": s.rejected_reason,
         "created_at": s.created_at,
     }
 
@@ -309,13 +319,18 @@ def list_document_statements(document_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/transactions")
-def list_transactions(status: str | None = None, db: Session = Depends(get_db)):
-    """All transactions, optionally filtered by status (draft for the review queue)."""
+def list_transactions(status: str | None = None, document_id: int | None = None, holding_id: int | None = None,
+                      type: str | None = None, db: Session = Depends(get_db)):
+    """All transactions, optionally filtered by status, document_id, holding_id and type."""
     if status is not None and status not in TXN_STATUSES:
         raise HTTPException(422, f"status must be one of {', '.join(TXN_STATUSES)}")
+    if type is not None and type not in TXN_TYPES:
+        raise HTTPException(422, f"type must be one of {', '.join(TXN_TYPES)}")
     q = select(Transaction).order_by(Transaction.document_id, Transaction.id)
-    if status is not None:
-        q = q.where(Transaction.status == status)
+    for column, value in ((Transaction.status, status), (Transaction.document_id, document_id),
+                          (Transaction.holding_id, holding_id), (Transaction.type, type)):
+        if value is not None:
+            q = q.where(column == value)
     return [_transaction(t) for t in db.scalars(q)]
 
 
@@ -372,7 +387,9 @@ def get_document_file(document_id: int, db: Session = Depends(get_db)):
     path = storage.absolute_path(doc.storage_path) if doc.storage_path else None
     if path is None or not path.is_file():
         raise HTTPException(404, f"File for document {document_id} is missing from storage")
-    return FileResponse(path, media_type="application/pdf", filename=doc.filename)
+    # inline so the review screen can show it in an iframe (Part 9)
+    return FileResponse(path, media_type="application/pdf", filename=doc.filename,
+                        content_disposition_type="inline")
 
 
 @router.get("/alerts")

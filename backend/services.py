@@ -17,7 +17,8 @@ from classifier import SUPPORTED_TYPES, ClassificationResult, classify_document,
 from extraction_text import PageText, extract_pages
 from matching.orchestrator import MATCHING_ALERT_TYPES, MatchReport, alert_for, match_document
 from matching.rounds import ROUND_TYPES
-from models import Alert, Document, DocumentPage, Fund, Holding, Investor, Round, Transaction
+from models import (Alert, Document, DocumentPage, Fund, Holding, Investor, Round, Statement, Transaction,
+                    TransactionEdit)
 from parse_extraction import flatten_for_storage, flatten_for_validation
 from uploads import validate_pdf
 from validation import ValidationReport, all_codes, validate_extraction
@@ -208,13 +209,13 @@ class StoredFileMissing(Exception):
 
 
 def reclassify_document(db: Session, doc: Document) -> None:
-    """Rerun classification for a needs_review or rejected document with no posted transactions."""
+    """Rerun classification for a needs_review or rejected document with no reviewed rows (review_lock)."""
     if doc.status not in RECLASSIFY_STATUSES:
         raise ReclassifyNotAllowed(
             f"Document {doc.id} has status {doc.status!r}; only needs_review or rejected documents can be reclassified."
         )
-    if _has_posted_transactions(db, doc):
-        raise ReclassifyNotAllowed(f"Document {doc.id} has posted transactions and cannot be reclassified.")
+    if (lock := review_lock(db, doc)):
+        raise ReclassifyNotAllowed(f"Document {doc.id} {lock} and cannot be reclassified.")
 
     path = storage.absolute_path(doc.storage_path) if doc.storage_path else None
     if path is None or not path.is_file():
@@ -241,10 +242,28 @@ class ExtractNotAllowed(Exception):
     """The document's state does not allow extraction."""
 
 
-def _has_posted_transactions(db: Session, doc: Document) -> bool:
-    return db.scalar(
-        select(Transaction.id).where(Transaction.document_id == doc.id, Transaction.status == "posted").limit(1)
-    ) is not None
+def review_lock(db: Session, doc: Document) -> str | None:
+    """Why the document's rows may no longer be rebuilt, or None.
+
+    Every path that replaces a document's drafts (reclassify, extract, validate,
+    match, override, reprocess) calls this first. Posted rows are immutable
+    (Part 9). Rejected rows and edited drafts hold a reviewer's decisions and
+    the transaction_edits audit trail, which a draft rebuild would delete.
+    """
+    def exists(q) -> bool:
+        return db.scalar(q.limit(1)) is not None
+
+    if exists(select(Transaction.id).where(Transaction.document_id == doc.id, Transaction.status == "posted")):
+        return "has posted transactions"
+    if exists(select(Statement.id).where(Statement.document_id == doc.id, Statement.status == "posted")):
+        return "has posted statements"
+    if exists(select(Transaction.id).where(Transaction.document_id == doc.id, Transaction.status == "rejected")) \
+            or exists(select(Statement.id).where(Statement.document_id == doc.id, Statement.status == "rejected")):
+        return "has rows a reviewer rejected"
+    if exists(select(TransactionEdit.id).join(Transaction, TransactionEdit.transaction_id == Transaction.id)
+              .where(Transaction.document_id == doc.id)):
+        return "has drafts a reviewer edited"
+    return None
 
 
 def _open_alerts(db: Session, doc: Document, types: tuple[str, ...]) -> list[Alert]:
@@ -327,8 +346,8 @@ def _record_extraction_failure(db: Session, doc: Document, error: Exception) -> 
 
 def extract_existing_document(db: Session, doc: Document) -> bool:
     """POST /documents/{id}/extract. Returns False if skipped (already extracted for this prompt version)."""
-    if _has_posted_transactions(db, doc):
-        raise ExtractNotAllowed(f"Document {doc.id} has posted transactions and cannot be re-extracted.")
+    if (lock := review_lock(db, doc)):
+        raise ExtractNotAllowed(f"Document {doc.id} {lock} and cannot be re-extracted.")
     # doc_type is NULL until classification finishes, so this also refuses a
     # document that is still being classified. status "processing" with a type
     # means validated and waiting for matching (Part 6), which may be re-extracted.
@@ -392,8 +411,8 @@ def validate_and_record(db: Session, doc: Document) -> ValidationReport:
 
 def validate_existing_document(db: Session, doc: Document) -> ValidationReport:
     """POST /documents/{id}/validate: rerun validation on the stored extraction."""
-    if _has_posted_transactions(db, doc):
-        raise ValidateNotAllowed(f"Document {doc.id} has posted transactions and cannot be revalidated.")
+    if (lock := review_lock(db, doc)):
+        raise ValidateNotAllowed(f"Document {doc.id} {lock} and cannot be revalidated.")
     if doc.doc_type is None or doc.extraction_json is None:
         raise ValidateNotAllowed(f"Document {doc.id} has no stored extraction to validate.")
     report = validate_and_record(db, doc)
@@ -477,8 +496,8 @@ def match_after_validation(db: Session, doc: Document) -> MatchReport | None:
 
 
 def _check_can_match(db: Session, doc: Document, action: str) -> None:
-    if _has_posted_transactions(db, doc):
-        raise MatchNotAllowed(f"Document {doc.id} has posted transactions and cannot be {action}.")
+    if (lock := review_lock(db, doc)):
+        raise MatchNotAllowed(f"Document {doc.id} {lock} and cannot be {action}.")
     if doc.status == "rejected" or doc.doc_type is None or doc.extraction_json is None:
         raise MatchNotAllowed(
             f"Document {doc.id} has status {doc.status!r} and no usable extraction; it cannot be {action}.")

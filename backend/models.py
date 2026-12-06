@@ -22,7 +22,7 @@ DOC_TYPES = ("capital_call", "distribution", "capital_account_statement")
 DOC_STATUSES = ("uploaded", "processing", "needs_review", "rejected", "completed")
 TXN_TYPES = ("capital_call", "distribution", "fee", "return_of_capital")
 TXN_STATUSES = ("draft", "posted", "rejected")
-STATEMENT_STATUSES = ("draft", "posted")
+STATEMENT_STATUSES = ("draft", "posted", "rejected")
 SEVERITIES = ("info", "warning", "error")
 
 
@@ -176,8 +176,26 @@ class Transaction(Base):
     source_field: Mapped[str | None] = mapped_column(Text)
     posted_at = mapped_column(DateTime(timezone=True), nullable=True)
     posted_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Review (Part 9): who approved or rejected the row, and why it was rejected.
+    rejected_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at = created_at_col()
     updated_at = updated_at_col()
+
+
+class TransactionEdit(Base):
+    """One changed field of a draft transaction (Part 9 audit trail). Values are text:
+    amounts as "1234.56", dates as ISO, ids as digits, NULL as NULL."""
+
+    __tablename__ = "transaction_edits"
+    __table_args__ = (Index(None, "transaction_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), nullable=False)
+    field: Mapped[str] = mapped_column(Text, nullable=False)
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    edited_by: Mapped[str] = mapped_column(Text, nullable=False)
+    edited_at = mapped_column(DateTime(timezone=True), server_default=func.current_timestamp(), nullable=False)  # UTC
 
 
 class Statement(Base):
@@ -195,6 +213,11 @@ class Statement(Base):
     contributions_to_date_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     distributions_to_date_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, default="draft", server_default="draft")
+    # Review (Part 9).
+    posted_at = mapped_column(DateTime(timezone=True), nullable=True)
+    posted_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rejected_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at = created_at_col()
     updated_at = updated_at_col()
 
