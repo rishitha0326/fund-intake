@@ -14,7 +14,7 @@ from fakes import FakeExtractionClient, extraction_input, validation_clean_expec
 from fixtures import make_capital_call_fixture
 from main import app
 from matching.orchestrator import MATCHING_ALERT_TYPES
-from models import Alert, Document, Fund, Holding, Investor, Transaction
+from models import Alert, Document, Fund, Holding, Investor, Round, Transaction
 
 
 @pytest.fixture
@@ -108,14 +108,33 @@ def test_26_manual_override(env, fake_extraction):
     with Session() as db:
         granite = db.scalar(select(Fund).where(Fund.name == "Granite Peak Capital Partners III"))
         alder = db.scalar(select(Investor).where(Investor.name == "Alder Family Trust"))
+        rnd = Round(fund_id=granite.id, round_type="capital_call", round_number=4, notice_date=date(2026, 11, 14))
+        db.add(rnd)
+        db.commit()
+    r = client.post(f"/documents/{doc_id}/match/override",
+                    json={"fund_id": granite.id, "investor_id": alder.id, "round_id": rnd.id})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "processing" and body["fund_id"] == granite.id and body["holding_id"]
+    assert body["round_id"] == rnd.id
+    assert body["match"]["method"] == "manual"
+    assert body["match"]["previous"]["steps"]["fund"]["status"] == "not_found"
+    assert alerts(Session, doc_id) == []
+
+
+def test_26b_override_without_round_keeps_capital_call_in_review(env, fake_extraction):
+    client, Session = env
+    doc_id = upload(client, fake_extraction, fund_name="Cedar Ridge Infrastructure Fund II LP")
+    with Session() as db:
+        granite = db.scalar(select(Fund).where(Fund.name == "Granite Peak Capital Partners III"))
+        alder = db.scalar(select(Investor).where(Investor.name == "Alder Family Trust"))
     r = client.post(f"/documents/{doc_id}/match/override",
                     json={"fund_id": granite.id, "investor_id": alder.id})
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "processing" and body["fund_id"] == granite.id and body["holding_id"]
-    assert body["match"]["method"] == "manual"
-    assert body["match"]["previous"]["steps"]["fund"]["status"] == "not_found"
-    assert alerts(Session, doc_id) == []
+    assert body["holding_id"] and body["round_id"] is None
+    assert body["status"] == "needs_review" and body["match"]["fully_matched"] is False
+    assert [(a.type, a.severity) for a in alerts(Session, doc_id)] == [("round_unmatched", "warning")]
 
 
 def test_27_override_refused_with_posted_transactions(env, fake_extraction):

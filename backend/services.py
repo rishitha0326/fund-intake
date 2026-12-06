@@ -16,6 +16,7 @@ import storage
 from classifier import SUPPORTED_TYPES, ClassificationResult, classify_document, decide_status
 from extraction_text import PageText, extract_pages
 from matching.orchestrator import MATCHING_ALERT_TYPES, MatchReport, alert_for, match_document
+from matching.rounds import ROUND_TYPES
 from models import Alert, Document, DocumentPage, Fund, Holding, Investor, Round, Transaction
 from parse_extraction import flatten_for_storage, flatten_for_validation
 from uploads import validate_pdf
@@ -522,12 +523,16 @@ def override_match(db: Session, doc: Document, fund_id: int | None = None,
     holding = None
     if fund_id is not None and investor_id is not None:
         holding = db.scalar(select(Holding).where(Holding.investor_id == investor_id, Holding.fund_id == fund_id))
+    # Capital calls and distributions also need a round: Part 8 links their
+    # transactions to it, so without one the document stays in needs_review.
+    needs_round = doc.doc_type in ROUND_TYPES
+    resolved = holding is not None and (round_id is not None or not needs_round)
     now = datetime.now(timezone.utc)
     previous = json.loads(doc.match_json) if doc.match_json else None
     record = {
         "method": "manual",
         "doc_type": doc.doc_type,
-        "fully_matched": holding is not None,
+        "fully_matched": resolved,
         "round_created": False,
         "fund_id": fund_id,
         "investor_id": investor_id,
@@ -548,8 +553,11 @@ def override_match(db: Session, doc: Document, fund_id: int | None = None,
             db.add(Alert(type="holding_not_found", severity="warning", document_id=doc.id,
                          message=(f"{doc.filename}: manual match to fund {fund_id} and investor {investor_id} "
                                   "has no holding.")))
-        doc.status = "processing" if holding is not None and not _blocked_before_matching(db, doc) \
-            else "needs_review"
+        if needs_round and round_id is None:
+            db.add(Alert(type="round_unmatched", severity="warning", document_id=doc.id,
+                         message=(f"{doc.filename}: manual match has no round; a {doc.doc_type} needs one. "
+                                  "Override again with a round_id.")))
+        doc.status = "processing" if resolved and not _blocked_before_matching(db, doc) else "needs_review"
         db.commit()
     except BaseException:
         db.rollback()
