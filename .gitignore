@@ -9,3 +9,4 @@ frontend/dist/
 *.sqlite
 .pytest_cache/
 .DS_Store
+*.bak

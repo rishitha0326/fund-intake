@@ -1,24 +1,44 @@
-from datetime import datetime, timezone
-
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Date,
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
 
+# Money columns are integer cents (see money.py). Never floats.
+DOC_TYPES = ("capital_call", "distribution", "capital_account_statement")
+DOC_STATUSES = ("uploaded", "processing", "needs_review", "rejected", "completed")
+TXN_TYPES = ("capital_call", "distribution", "fee", "return_of_capital")
+TXN_STATUSES = ("draft", "posted", "rejected")
+SEVERITIES = ("info", "warning", "error")
 
-def utcnow():
-    return datetime.now(timezone.utc)
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+def created_at_col():
+    return mapped_column(DateTime(timezone=True), server_default=func.current_timestamp(), nullable=False)
+
+
+def updated_at_col():
+    return mapped_column(
+        DateTime(timezone=True),
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        nullable=False,
+    )
 
 
 class Fund(Base):
@@ -42,13 +62,14 @@ class Holding(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     investor_id: Mapped[int] = mapped_column(ForeignKey("investors.id"), nullable=False)
     fund_id: Mapped[int] = mapped_column(ForeignKey("funds.id"), nullable=False)
-    commitment_amount = mapped_column(Numeric(18, 2), nullable=False)
+    commitment_amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class Round(Base):
     __tablename__ = "rounds"
     __table_args__ = (
-        CheckConstraint("round_type IN ('capital_call', 'distribution')"),
+        CheckConstraint("round_type IN ('capital_call', 'distribution')", name="round_type"),
+        UniqueConstraint("fund_id", "round_type", "round_number"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     fund_id: Mapped[int] = mapped_column(ForeignKey("funds.id"), nullable=False)
@@ -60,6 +81,12 @@ class Round(Base):
 
 class Document(Base):
     __tablename__ = "documents"
+    __table_args__ = (
+        CheckConstraint(f"doc_type IS NULL OR {_in('doc_type', DOC_TYPES)}", name="doc_type"),
+        CheckConstraint(_in("status", DOC_STATUSES), name="status"),
+        Index(None, "holding_id"),
+        Index(None, "fund_id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     sha256: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     filename: Mapped[str] = mapped_column(String, nullable=False)
@@ -69,49 +96,59 @@ class Document(Base):
     fund_id: Mapped[int | None] = mapped_column(ForeignKey("funds.id"))
     page_count: Mapped[int | None] = mapped_column(Integer)
     storage_path: Mapped[str | None] = mapped_column(String)
-    created_at = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = created_at_col()
+    updated_at = updated_at_col()
 
 
 class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
-        CheckConstraint(
-            "type IN ('capital_call', 'distribution', 'fee', 'return_of_capital')"
-        ),
-        CheckConstraint("status IN ('draft', 'posted', 'rejected')"),
+        CheckConstraint(_in("type", TXN_TYPES), name="type"),
+        CheckConstraint(_in("status", TXN_STATUSES), name="status"),
+        CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence"),
+        Index(None, "holding_id", "type", "effective_date"),
+        Index(None, "document_id"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), nullable=False)
     holding_id: Mapped[int | None] = mapped_column(ForeignKey("holdings.id"))
     round_id: Mapped[int | None] = mapped_column(ForeignKey("rounds.id"))
     type: Mapped[str] = mapped_column(String, nullable=False)
-    amount = mapped_column(Numeric(18, 2), nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     effective_date = mapped_column(Date, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="draft")
     confidence: Mapped[float | None] = mapped_column(Float)
     source_page: Mapped[int | None] = mapped_column(Integer)
     source_quote: Mapped[str | None] = mapped_column(Text)
+    posted_at = mapped_column(DateTime(timezone=True), nullable=True)
+    posted_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at = created_at_col()
+    updated_at = updated_at_col()
 
 
 class Statement(Base):
     __tablename__ = "statements"
+    __table_args__ = (UniqueConstraint("holding_id", "as_of_date"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     holding_id: Mapped[int] = mapped_column(ForeignKey("holdings.id"), nullable=False)
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), nullable=False)
     as_of_date = mapped_column(Date, nullable=False)
-    ending_capital = mapped_column(Numeric(18, 2), nullable=False)
-    contributions_to_date = mapped_column(Numeric(18, 2), nullable=True)
-    distributions_to_date = mapped_column(Numeric(18, 2), nullable=True)
+    ending_capital_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    contributions_to_date_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    distributions_to_date_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at = created_at_col()
+    updated_at = updated_at_col()
 
 
 class Alert(Base):
     __tablename__ = "alerts"
-    __table_args__ = (CheckConstraint("severity IN ('info', 'warning', 'error')"),)
+    __table_args__ = (CheckConstraint(_in("severity", SEVERITIES), name="severity"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     type: Mapped[str] = mapped_column(String, nullable=False)
     severity: Mapped[str] = mapped_column(String, nullable=False)
     document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id"))
     transaction_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id"))
     message: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = created_at_col()
+    updated_at = updated_at_col()
     resolved_at = mapped_column(DateTime(timezone=True), nullable=True)

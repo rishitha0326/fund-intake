@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db, init_db
 from models import Fund, Holding, Investor
+from money import from_cents
 
 
 @asynccontextmanager
@@ -61,7 +62,7 @@ def list_holdings(db: Session = Depends(get_db)):
             "investor_name": inv_name,
             "fund_id": h.fund_id,
             "fund_name": fund_name,
-            "commitment_amount": str(h.commitment_amount),
+            "commitment_amount": str(from_cents(h.commitment_amount_cents)),
         }
         for h, inv_name, fund_name in rows
     ]

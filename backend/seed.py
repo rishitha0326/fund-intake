@@ -2,11 +2,10 @@
 
 transactions/ held no PDFs at setup time, so these are placeholders.
 """
-from decimal import Decimal
-
 from sqlalchemy import func, select
 
 from database import SessionLocal, init_db
+from money import to_cents
 from models import Fund, Holding, Investor
 
 FUNDS = [
@@ -24,7 +23,7 @@ INVESTORS = [
     {"name": "Foxglove Partners LP", "account_number": "ACC-1006"},
 ]
 
-# (investor name, fund name, commitment)
+# (investor name, fund name, commitment in dollars; stored as cents)
 HOLDINGS = [
     ("Alder Family Trust", "Granite Peak Capital Partners III", "1000000.00"),
     ("Alder Family Trust", "Harborview Growth Equity Fund II", "500000.00"),
@@ -65,7 +64,7 @@ def seed():
                 select(Holding).where(Holding.investor_id == inv.id, Holding.fund_id == fund.id)
             )
             if exists is None:
-                db.add(Holding(investor_id=inv.id, fund_id=fund.id, commitment_amount=Decimal(amount)))
+                db.add(Holding(investor_id=inv.id, fund_id=fund.id, commitment_amount_cents=to_cents(amount)))
 
         db.commit()
 

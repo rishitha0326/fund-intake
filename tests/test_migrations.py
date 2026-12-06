@@ -1,0 +1,67 @@
+"""Migrations run through the real alembic CLI against a temporary SQLite file."""
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parent.parent / "backend"
+ALEMBIC = [sys.executable, "-m", "alembic"]
+
+EXPECTED_TABLES = {
+    "funds", "investors", "holdings", "rounds",
+    "documents", "transactions", "statements", "alerts",
+}
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    return tmp_path / "migrate.db"
+
+
+def run(cmd, db_path):
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{db_path}"}
+    result = subprocess.run(cmd, cwd=BACKEND, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, f"{cmd} failed:\n{result.stdout}\n{result.stderr}"
+    return result
+
+
+def tables(db_path):
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    return {r[0] for r in rows} - {"alembic_version", "sqlite_sequence"}
+
+
+def counts(db_path):
+    with sqlite3.connect(db_path) as conn:
+        return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in sorted(EXPECTED_TABLES)}
+
+
+def test_upgrade_head_creates_every_table(db_path):
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    assert tables(db_path) == EXPECTED_TABLES
+
+
+def test_downgrade_base_then_upgrade_round_trips(db_path):
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    run(ALEMBIC + ["downgrade", "base"], db_path)
+    assert tables(db_path) == set()
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    assert tables(db_path) == EXPECTED_TABLES
+
+
+def test_seed_after_migrations_is_idempotent(db_path):
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    run([sys.executable, "seed.py"], db_path)
+    first = counts(db_path)
+    assert first["funds"] == 3 and first["investors"] == 6 and first["holdings"] == 9
+    run([sys.executable, "seed.py"], db_path)
+    assert counts(db_path) == first
+
+
+def test_models_match_migrations(db_path):
+    """No drift: autogenerate against a migrated db finds nothing to do."""
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    run(ALEMBIC + ["check"], db_path)

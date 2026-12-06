@@ -24,4 +24,12 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 ## Commands
 - Backend: `cd backend && uvicorn main:app --reload`
 - Frontend: `cd frontend && npm run dev`
-- Tests: `cd backend && pytest ../tests -q`
+- Tests: `cd backend && pytest ../tests -q` (Part 1 schema tests: `cd backend && pytest ../tests/test_migrations.py ../tests/test_constraints.py -q`)
+
+## Migrations (Alembic, run from backend/)
+- Apply all: `alembic upgrade head`
+- Roll back all: `alembic downgrade base`
+- New migration after editing models.py: `alembic revision --autogenerate -m "<message>"`
+- Check models and migrations agree: `alembic check`
+- The app runs `upgrade head` on startup (database.init_db). Never use `create_all`.
+- Money columns are integer cents named `*_cents`. Convert with money.to_cents / money.from_cents.
