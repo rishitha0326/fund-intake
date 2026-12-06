@@ -8,3 +8,6 @@ pydantic
 alembic
 pypdf
 python-multipart
+pdfplumber
+reportlab
+Pillow

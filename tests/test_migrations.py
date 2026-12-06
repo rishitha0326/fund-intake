@@ -12,7 +12,7 @@ ALEMBIC = [sys.executable, "-m", "alembic"]
 
 EXPECTED_TABLES = {
     "funds", "investors", "holdings", "rounds",
-    "documents", "transactions", "statements", "alerts",
+    "documents", "document_pages", "transactions", "statements", "alerts",
 }
 
 

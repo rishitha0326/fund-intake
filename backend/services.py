@@ -7,8 +7,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import storage
-from models import Alert, Document
+from extraction_text import extract_pages
+from models import Alert, Document, DocumentPage
 from uploads import validate_pdf
+
+
+class ExtractionError(Exception):
+    """The PDF passed validation but its text could not be extracted."""
 
 
 @dataclass(frozen=True)
@@ -41,7 +46,8 @@ def _duplicate(db: Session, existing: Document, filename: str) -> RegisterResult
 
 
 def register_document(file_bytes: bytes, filename: str, db: Session) -> RegisterResult:
-    """Raises uploads.ValidationError if the file is not an acceptable PDF."""
+    """Raises uploads.ValidationError if the file is not an acceptable PDF, or
+    ExtractionError if its text cannot be read (nothing is stored in that case)."""
     page_count = validate_pdf(file_bytes)
     sha = storage.sha256_hex(file_bytes)
 
@@ -60,7 +66,22 @@ def register_document(file_bytes: bytes, filename: str, db: Session) -> Register
     )
     try:
         db.add(doc)
-        db.commit()
+        db.flush()  # assigns doc.id; a duplicate-hash race surfaces here
+        try:
+            pages = extract_pages(storage.absolute_path(stored.storage_path))
+        except Exception as e:
+            raise ExtractionError(str(e)) from e
+        db.add_all(
+            DocumentPage(
+                document_id=doc.id,
+                page_number=p.page_number,
+                text=p.text,
+                char_count=p.char_count,
+                has_text=p.has_text,
+            )
+            for p in pages
+        )
+        db.commit()  # document and its pages land together or not at all
     except IntegrityError:
         # Another upload of the same bytes won the race. The unique constraint
         # decides; the file on disk is identical, so it stays for the winner.

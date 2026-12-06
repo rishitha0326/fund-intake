@@ -1,5 +1,6 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -98,6 +99,24 @@ class Document(Base):
     storage_path: Mapped[str | None] = mapped_column(String)
     created_at = created_at_col()
     updated_at = updated_at_col()
+
+
+class DocumentPage(Base):
+    """Text layer of one PDF page. has_text is False for scanned/image-only pages."""
+
+    __tablename__ = "document_pages"
+    __table_args__ = (
+        UniqueConstraint("document_id", "page_number"),
+        CheckConstraint("page_number >= 1", name="page_number"),
+        Index(None, "document_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), nullable=False)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)  # 1-based
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    char_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    has_text: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at = created_at_col()
 
 
 class Transaction(Base):

@@ -2,14 +2,14 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import select
+from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
 
 import config
 import storage
 from database import get_db
-from models import Alert, Document
-from services import register_document
+from models import Alert, Document, DocumentPage
+from services import ExtractionError, register_document
 from uploads import ValidationError
 
 router = APIRouter()
@@ -65,6 +65,8 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
         result = register_document(data, filename, db)
     except ValidationError as e:
         return JSONResponse(status_code=422, content={"detail": str(e)})
+    except ExtractionError:
+        return JSONResponse(status_code=422, content={"detail": "Could not read this PDF"})
 
     if result.status == "duplicate":
         return JSONResponse(
@@ -92,7 +94,43 @@ def list_documents(db: Session = Depends(get_db)):
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: int, db: Session = Depends(get_db)):
-    return _doc_detail(_get_or_404(db, Document, document_id))
+    doc = _get_or_404(db, Document, document_id)
+    total, with_text = db.execute(
+        select(
+            func.count(DocumentPage.id),
+            func.coalesce(func.sum(func.cast(DocumentPage.has_text, Integer)), 0),
+        ).where(DocumentPage.document_id == document_id)
+    ).one()
+    return _doc_detail(doc) | {"total_pages": total, "has_text_pages": with_text}
+
+
+def _page(p: DocumentPage, include_text: bool) -> dict:
+    out = {"page_number": p.page_number, "char_count": p.char_count, "has_text": p.has_text}
+    if include_text:
+        out["text"] = p.text
+    return out
+
+
+@router.get("/documents/{document_id}/pages")
+def list_pages(document_id: int, include_text: bool = False, db: Session = Depends(get_db)):
+    _get_or_404(db, Document, document_id)
+    pages = db.scalars(
+        select(DocumentPage).where(DocumentPage.document_id == document_id).order_by(DocumentPage.page_number)
+    )
+    return [_page(p, include_text) for p in pages]
+
+
+@router.get("/documents/{document_id}/pages/{page_number}")
+def get_page(document_id: int, page_number: int, db: Session = Depends(get_db)):
+    _get_or_404(db, Document, document_id)
+    page = db.scalar(
+        select(DocumentPage).where(
+            DocumentPage.document_id == document_id, DocumentPage.page_number == page_number
+        )
+    )
+    if page is None:
+        raise HTTPException(404, f"Page {page_number} of document {document_id} not found")
+    return _page(page, include_text=True)
 
 
 @router.get("/documents/{document_id}/file")
