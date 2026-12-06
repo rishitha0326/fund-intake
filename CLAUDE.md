@@ -1,0 +1,27 @@
+# Fund Transaction Intake
+
+## What this app does
+Advisors upload private fund PDFs. The system extracts, validates, and matches them to investor holdings. Staff review drafts before posting. An AI chat answers questions with citations.
+
+## Stack
+- Backend: FastAPI, SQLAlchemy, SQLite (FTS5 for search later)
+- Frontend: React (Vite)
+- Models: claude-sonnet-5-5 (extraction, chat), claude-haiku-5-5 (classification)
+
+## Document rules
+- Only three document types: capital_call, distribution, capital_account_statement. Anything else is rejected with an alert.
+- Fees and return of capital are line items inside capital call and distribution notices. Store them as transactions linked to the parent document.
+- Each statement is its own dated record. The dashboard shows the latest per holding.
+- Reject exact duplicates (matching SHA-256) with an alert before calling any model.
+
+## Engineering rules
+- Models extract. Code validates and matches. Never trust model math.
+- Nothing posts to the ledger without human approval.
+- Never commit secrets. Read keys from environment variables only.
+- Each part gets its own tests. Do not start the next part until the current tests pass.
+- Commit after each part with a message that names the part.
+
+## Commands
+- Backend: `cd backend && uvicorn main:app --reload`
+- Frontend: `cd frontend && npm run dev`
+- Tests: `cd backend && pytest ../tests -q`
