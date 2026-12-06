@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 import json
 
 import config
+import pipeline
 import storage
 from database import get_db
-from models import Alert, Document, DocumentPage
+from models import TXN_STATUSES, Alert, Document, DocumentPage, Statement, Transaction
+from money import from_cents
 from pydantic import BaseModel
 
 from services import (
@@ -52,6 +54,7 @@ def _doc_detail(d: Document) -> dict:
         **_extraction(d),
         **_validation(d),
         **_match(d),
+        **_pipeline(d),
         "updated_at": d.updated_at,
     }
 
@@ -91,6 +94,54 @@ def _match(d: Document) -> dict:
     }
 
 
+def _pipeline(d: Document) -> dict:
+    return {
+        "pipeline_step": d.pipeline_step,
+        "pipeline_error": d.pipeline_error,
+        "pipeline_stop_reason": d.pipeline_stop_reason,
+        "pipeline_finished_at": d.pipeline_finished_at,
+    }
+
+
+def _money(cents: int | None) -> str | None:
+    return None if cents is None else str(from_cents(cents))
+
+
+def _transaction(t: Transaction) -> dict:
+    return {
+        "id": t.id,
+        "document_id": t.document_id,
+        "holding_id": t.holding_id,
+        "round_id": t.round_id,
+        "type": t.type,
+        "amount_cents": t.amount_cents,
+        "amount": _money(t.amount_cents),
+        "effective_date": t.effective_date,
+        "status": t.status,
+        "confidence": t.confidence,
+        "source_field": t.source_field,
+        "source_page": t.source_page,
+        "source_quote": t.source_quote,
+        "posted_at": t.posted_at,
+        "posted_by": t.posted_by,
+        "created_at": t.created_at,
+    }
+
+
+def _statement(s: Statement) -> dict:
+    return {
+        "id": s.id,
+        "document_id": s.document_id,
+        "holding_id": s.holding_id,
+        "as_of_date": s.as_of_date,
+        "ending_capital_cents": s.ending_capital_cents,
+        "contributions_to_date_cents": s.contributions_to_date_cents,
+        "distributions_to_date_cents": s.distributions_to_date_cents,
+        "status": s.status,
+        "created_at": s.created_at,
+    }
+
+
 def _alert(a: Alert) -> dict:
     return {
         "id": a.id,
@@ -111,8 +162,9 @@ def _get_or_404(db: Session, model, id_: int):
     return obj
 
 
-@router.post("/documents", status_code=201)
-async def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
+@router.post("/documents", status_code=202)
+async def upload_document(background_tasks: BackgroundTasks, file: UploadFile = File(...),
+                          db: Session = Depends(get_db)):
     # Read one byte past the limit so oversize files are rejected without reading them whole.
     data = await file.read(config.MAX_UPLOAD_BYTES + 1)
     filename = file.filename or "upload.pdf"
@@ -132,6 +184,9 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
                 "alert_id": result.alert_id,
             },
         )
+    # Classification, extraction, validation, matching and drafts run after the
+    # response is sent (Part 8). Poll GET /documents/{id} for pipeline_step.
+    background_tasks.add_task(pipeline.run_pipeline, result.document_id, pipeline.session_factory_for(db))
     return {
         "id": result.document_id,
         "status": "created",
@@ -151,6 +206,7 @@ def classify_existing_document(document_id: int, db: Session = Depends(get_db)):
         raise HTTPException(409, str(e))
     except StoredFileMissing as e:
         raise HTTPException(404, str(e))
+    pipeline.finalize(db, doc)
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_classification(doc)}
 
 
@@ -163,6 +219,7 @@ def extract_existing(document_id: int, db: Session = Depends(get_db)):
         raise HTTPException(409, str(e))
     except StoredFileMissing as e:
         raise HTTPException(404, str(e))
+    pipeline.finalize(db, doc)
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, "skipped": not ran, **_extraction(doc)}
 
 
@@ -173,6 +230,7 @@ def validate_existing(document_id: int, db: Session = Depends(get_db)):
         validate_existing_document(db, doc)
     except ValidateNotAllowed as e:
         raise HTTPException(409, str(e))
+    pipeline.finalize(db, doc)
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_validation(doc)}
 
 
@@ -191,6 +249,7 @@ def match_existing(document_id: int, db: Session = Depends(get_db)):
         match_existing_document(db, doc)
     except MatchNotAllowed as e:
         raise HTTPException(409, str(e))
+    pipeline.finalize(db, doc)
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_match(doc)}
 
 
@@ -217,7 +276,47 @@ def override_document_match(document_id: int, body: MatchOverride, db: Session =
         raise HTTPException(409, str(e))
     except OverrideInvalid as e:
         raise HTTPException(422, str(e))
+    pipeline.finalize(db, doc)
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_match(doc)}
+
+
+@router.post("/documents/{document_id}/reprocess", status_code=202)
+def reprocess_document(document_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Rerun the whole pipeline in the background. 409 if anything is posted."""
+    doc = _get_or_404(db, Document, document_id)
+    try:
+        pipeline.check_can_reprocess(db, doc)
+    except pipeline.PipelineNotAllowed as e:
+        raise HTTPException(409, str(e))
+    pipeline.queue(db, doc)
+    background_tasks.add_task(pipeline.run_pipeline, doc.id, pipeline.session_factory_for(db))
+    return {"id": doc.id, "status": doc.status, **_pipeline(doc)}
+
+
+@router.get("/documents/{document_id}/transactions")
+def list_document_transactions(document_id: int, db: Session = Depends(get_db)):
+    """Draft and posted rows built from this document, in the order they were created."""
+    _get_or_404(db, Document, document_id)
+    rows = db.scalars(select(Transaction).where(Transaction.document_id == document_id).order_by(Transaction.id))
+    return [_transaction(t) for t in rows]
+
+
+@router.get("/documents/{document_id}/statements")
+def list_document_statements(document_id: int, db: Session = Depends(get_db)):
+    _get_or_404(db, Document, document_id)
+    rows = db.scalars(select(Statement).where(Statement.document_id == document_id).order_by(Statement.id))
+    return [_statement(s) for s in rows]
+
+
+@router.get("/transactions")
+def list_transactions(status: str | None = None, db: Session = Depends(get_db)):
+    """All transactions, optionally filtered by status (draft for the review queue)."""
+    if status is not None and status not in TXN_STATUSES:
+        raise HTTPException(422, f"status must be one of {', '.join(TXN_STATUSES)}")
+    q = select(Transaction).order_by(Transaction.document_id, Transaction.id)
+    if status is not None:
+        q = q.where(Transaction.status == status)
+    return [_transaction(t) for t in db.scalars(q)]
 
 
 @router.get("/documents")

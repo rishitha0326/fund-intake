@@ -95,3 +95,35 @@ def test_classification_migration_keeps_existing_documents_and_pages(db_path):
         cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
         assert "classification_confidence" not in cols
         assert conn.execute("SELECT COUNT(*) FROM document_pages").fetchone()[0] == 1
+
+
+def test_pipeline_migration_rebuilds_statements_and_keeps_rows(db_path):
+    """Part 8 rebuilds statements (nothing references it) for a nullable
+    holding_id and a status CHECK; documents and transactions only gain columns."""
+    run(ALEMBIC + ["upgrade", "67ffd29b61ff"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO funds (id, name, commitment_currency) VALUES (1, 'F', 'USD')")
+        conn.execute("INSERT INTO investors (id, name) VALUES (1, 'I')")
+        conn.execute("INSERT INTO holdings (id, investor_id, fund_id, commitment_amount_cents) VALUES (1, 1, 1, 100)")
+        conn.execute("INSERT INTO documents (id, sha256, filename, status) VALUES (1, ?, 'a.pdf', 'uploaded')",
+                     ("a" * 64,))
+        conn.execute("INSERT INTO statements (holding_id, document_id, as_of_date, ending_capital_cents) "
+                     "VALUES (1, 1, '2026-09-30', 500)")
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        assert conn.execute("SELECT holding_id, status, ending_capital_cents FROM statements").fetchall() == [
+            (1, "draft", 500)]
+        conn.execute("INSERT INTO statements (holding_id, document_id, as_of_date, ending_capital_cents) "
+                     "VALUES (NULL, 1, '2026-06-30', 400)")  # an unmatched draft
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE statements SET status = 'approved'")
+        with pytest.raises(sqlite3.IntegrityError):  # foreign keys survived the rebuild
+            conn.execute("UPDATE statements SET holding_id = 99")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
+        assert {"pipeline_step", "pipeline_error", "pipeline_stop_reason", "pipeline_finished_at"} <= cols
+        assert "source_field" in {r[1] for r in conn.execute("PRAGMA table_info(transactions)")}
+    run(ALEMBIC + ["downgrade", "67ffd29b61ff"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT holding_id, ending_capital_cents FROM statements").fetchall() == [(1, 500)]

@@ -48,7 +48,7 @@ def capital_call_input(**field_values):
 def upload_with(client, fake_extraction, tool_input):
     fake_extraction.client = FakeExtractionClient(tool_input=tool_input)
     r = client.post("/documents", files={"file": ("notice.pdf", make_capital_call_fixture(), "application/pdf")})
-    assert r.status_code == 201
+    assert r.status_code == 202
     return r.json()["id"]
 
 
@@ -87,24 +87,26 @@ def test_27_error_findings_go_to_review_with_one_alert_each(env, fake_extraction
     assert body["validation"] == report and body["status"] == "needs_review"
 
 
-def test_28_warnings_only_stay_in_processing(env, fake_extraction):
+def test_28_warnings_only_do_not_block_drafts(env, fake_extraction):
     client, Session = env
     tool_input = capital_call_input()
     tool_input["account_number"]["confidence"] = 0.6
     tool_input["commitment_amount"]["value"] = "90000.00"  # below the 100,000 call
     doc_id = upload_with(client, fake_extraction, tool_input)
 
-    assert get_doc(Session, doc_id).status == "processing"
+    # Warnings do not stop the pipeline: it drafts and leaves the document for review (Part 8).
+    doc = get_doc(Session, doc_id)
+    assert (doc.status, doc.pipeline_step, doc.pipeline_error) == ("needs_review", "finish", None)
     alerts = validation_alerts(Session, doc_id)
     assert sorted(a.type for a in alerts) == ["commitment_exceeded", "low_confidence_field"]
     assert {a.severity for a in alerts} == {"warning"}
 
 
-def test_29_clean_document_is_processing_without_validation_alerts(env, fake_extraction):
+def test_29_clean_document_has_no_validation_alerts(env, fake_extraction):
     client, Session = env
     doc_id = upload_with(client, fake_extraction, capital_call_input())
     doc = get_doc(Session, doc_id)
-    assert doc.status == "processing"
+    assert doc.status == "needs_review" and doc.pipeline_step == "finish"
     assert json.loads(doc.validation_json) == {"findings": [], "has_errors": False, "needs_review": False}
     assert validation_alerts(Session, doc_id) == []
     assert client.get(f"/documents/{doc_id}").json()["validation"]["findings"] == []
@@ -125,7 +127,7 @@ def test_30_revalidate_after_fixing_the_extraction(env, fake_extraction):
 
     r = client.post(f"/documents/{doc_id}/validate")
     assert r.status_code == 200
-    assert r.json()["status"] == "processing" and r.json()["validation"]["findings"] == []
+    assert r.json()["status"] == "needs_review" and r.json()["validation"]["findings"] == []
     assert validation_alerts(Session, doc_id, open_only=True) == []
     [old] = validation_alerts(Session, doc_id)
     assert old.resolved_at is not None  # resolved, not deleted
@@ -141,8 +143,8 @@ def test_revalidate_leaves_other_alerts_alone(env, fake_extraction):
     with Session() as db:
         dup = db.scalar(select(Alert).where(Alert.type == "duplicate_document"))
         assert dup.resolved_at is None
-    # The unchanged error is reported again: one resolved, one open.
-    assert [a.resolved_at is None for a in validation_alerts(Session, doc_id)] == [False, True]
+    # The unchanged error keeps its one open alert (no new row on a rerun, Part 8).
+    assert [a.resolved_at is None for a in validation_alerts(Session, doc_id)] == [True]
 
 
 def test_31_validate_refused_with_posted_transactions(env, fake_extraction):

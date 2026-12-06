@@ -42,7 +42,7 @@ def upload(client, fake_extraction, **fields):
     expected["fields"].update(fields)
     fake_extraction.client = FakeExtractionClient(tool_input=extraction_input(expected))
     r = client.post("/documents", files={"file": ("notice.pdf", make_capital_call_fixture(), "application/pdf")})
-    assert r.status_code == 201
+    assert r.status_code == 202
     return r.json()["id"]
 
 
@@ -63,7 +63,7 @@ def test_23_fully_matched_document(env, fake_extraction):
     client, Session = env
     doc_id = upload(client, fake_extraction)
     doc = get_doc(Session, doc_id)
-    assert doc.status == "processing"
+    assert doc.status == "needs_review" and doc.pipeline_step == "finish"  # drafts wait for review (Part 8)
     assert doc.fund_id and doc.holding_id and doc.round_id and doc.matched_at
     assert alerts(Session, doc_id) == []
     body = client.get(f"/documents/{doc_id}/match").json()
@@ -97,7 +97,7 @@ def test_25_rematch_after_holding_created(env, fake_extraction):
                                                         Holding.fund_id == granite.id))
     r = client.post(f"/documents/{doc_id}/match")
     assert r.status_code == 200
-    assert r.json()["status"] == "processing" and r.json()["holding_id"] == holding_id
+    assert r.json()["status"] == "needs_review" and r.json()["holding_id"] == holding_id
     assert alerts(Session, doc_id) == []
     assert alerts(Session, doc_id, open_only=False)[0].resolved_at is not None
 
@@ -115,7 +115,7 @@ def test_26_manual_override(env, fake_extraction):
                     json={"fund_id": granite.id, "investor_id": alder.id, "round_id": rnd.id})
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "processing" and body["fund_id"] == granite.id and body["holding_id"]
+    assert body["status"] == "needs_review" and body["fund_id"] == granite.id and body["holding_id"]
     assert body["round_id"] == rnd.id
     assert body["match"]["method"] == "manual"
     assert body["match"]["previous"]["steps"]["fund"]["status"] == "not_found"
@@ -158,7 +158,8 @@ def test_28_rematching_does_not_duplicate_alerts(env, fake_extraction):
         assert client.post(f"/documents/{doc_id}/match").status_code == 200
     open_alerts = [a for a in alerts(Session, doc_id) if a.type in MATCHING_ALERT_TYPES]
     assert [a.type for a in open_alerts] == ["fund_unmatched"]
-    assert len([a for a in alerts(Session, doc_id, open_only=False) if a.type == "fund_unmatched"]) == 3
+    # The same finding keeps its open alert: no new rows on a rerun (Part 8 idempotency).
+    assert len([a for a in alerts(Session, doc_id, open_only=False) if a.type == "fund_unmatched"]) == 1
 
 
 def test_get_match_404_before_matching(env):

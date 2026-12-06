@@ -94,11 +94,13 @@ def test_1_capital_call_high_confidence_is_uploaded_without_alert(env, fake_llm)
     fake_llm.client = FakeClassifierClient("capital_call", 0.95, "Requests contribution by due date.")
     r = upload(client, make_capital_call_fixture())
 
-    assert r.status_code == 201
-    # Classified "uploaded", then extracted and validated clean (Part 6) -> processing.
-    assert r.json()["document_status"] == "processing"
+    assert r.status_code == 202
+    # 202 before the pipeline runs (Part 8); it then classifies, extracts,
+    # validates clean, matches and drafts, and leaves the drafts for review.
+    assert r.json()["document_status"] == "uploaded"
     doc = get_doc(Session, r.json()["id"])
-    assert (doc.status, doc.doc_type, doc.classification_confidence) == ("processing", "capital_call", 0.95)
+    assert (doc.status, doc.doc_type, doc.classification_confidence) == ("needs_review", "capital_call", 0.95)
+    assert doc.pipeline_step == "finish"
     assert doc.classification_reason == "Requests contribution by due date."
     assert doc.classified_by_model == "claude-haiku-5-5"
     assert doc.classified_at is not None
@@ -113,9 +115,9 @@ def test_2_distribution_is_uploaded(env, fake_llm):
     fake_llm.client = FakeClassifierClient("distribution", 0.93)
     r = upload(client, make_distribution_fixture())
 
-    assert r.status_code == 201
+    assert r.status_code == 202
     doc = get_doc(Session, r.json()["id"])
-    assert (doc.status, doc.doc_type) == ("processing", "distribution")
+    assert (doc.status, doc.doc_type, doc.pipeline_step) == ("needs_review", "distribution", "finish")
     assert alerts_for(Session, doc.id) == []
 
 
@@ -124,7 +126,7 @@ def test_3_unsupported_letter_is_rejected_with_one_alert(env, fake_llm):
     fake_llm.client = FakeClassifierClient("unsupported", 0.97, "General letter to investors.")
     r = upload(client, make_unsupported_letter_fixture(), name="letter.pdf")
 
-    assert r.status_code == 201  # stored and recorded, then rejected
+    assert r.status_code == 202  # stored and recorded, then rejected
     doc = get_doc(Session, r.json()["id"])
     assert doc.status == "rejected"
     assert doc.doc_type is None
@@ -219,9 +221,9 @@ def test_8_classifier_api_error_keeps_document_for_review(env, fake_llm, storage
     fake_llm.client = FakeClassifierClient(error=error)
     r = upload(client, make_capital_call_fixture())
 
-    assert r.status_code == 201
+    assert r.status_code == 202
     assert r.json()["status"] == "created"
-    assert r.json()["document_status"] == "needs_review"
+    assert r.json()["document_status"] == "uploaded"  # the pipeline runs after the response
     doc = get_doc(Session, r.json()["id"])
     assert doc.status == "needs_review"
     assert doc.classification_confidence is None and doc.classified_at is None
@@ -237,7 +239,7 @@ def test_missing_api_key_keeps_document_for_review(env, fake_llm, monkeypatch):
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", None)
     monkeypatch.setattr(llm, "get_client", fake_llm.real_get_client)
     r = upload(client, make_capital_call_fixture())
-    assert r.status_code == 201
+    assert r.status_code == 202
     assert get_doc(Session, r.json()["id"]).status == "needs_review"
     alert = alerts_for(Session, r.json()["id"], "classification_failed")[0]
     assert "ANTHROPIC_API_KEY is not set" in alert.message
@@ -269,7 +271,7 @@ def test_10_retry_reclassifies_needs_review_document(env, fake_llm):
 
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "processing"  # reclassified, extracted, validated clean
+    assert body["status"] == "needs_review"  # reclassified, extracted, validated clean, drafted
     assert body["doc_type"] == "distribution"
     assert body["classification_confidence"] == 0.92
     doc = get_doc(Session, doc_id)
@@ -287,13 +289,19 @@ def test_retry_after_failed_classification(env, fake_llm):
 
     fake_llm.client = FakeClassifierClient("capital_call", 0.95)
     r = client.post(f"/documents/{doc_id}/classify")
-    assert r.json()["status"] == "processing"
+    assert r.json()["status"] == "needs_review" and get_doc(Session, doc_id).pipeline_step == "finish"
     assert all(a.resolved_at is not None for a in alerts_for(Session, doc_id, "classification_failed"))
 
 
-def test_retry_refused_for_uploaded_document(env):
-    client, _ = env
+@pytest.mark.parametrize("status", ["uploaded", "processing"])
+def test_retry_refused_while_the_pipeline_owns_the_document(env, status):
+    """After Part 8 a finished document is needs_review; uploaded and processing
+    only occur while the pipeline is running, and those are refused."""
+    client, Session = env
     doc_id = upload(client, make_capital_call_fixture()).json()["id"]
+    with Session() as db:
+        db.get(Document, doc_id).status = status
+        db.commit()
     assert client.post(f"/documents/{doc_id}/classify").status_code == 409
 
 
@@ -320,7 +328,7 @@ def test_retry_missing_document_is_404(env):
 def test_11_duplicate_upload_never_reaches_classifier(env, fake_llm):
     client, _ = env
     pdf = make_capital_call_fixture()
-    assert upload(client, pdf).status_code == 201
+    assert upload(client, pdf).status_code == 202
     fake_llm.client = FakeClassifierClient()
     fake_llm.get_client_calls = 0
 

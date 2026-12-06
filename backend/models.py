@@ -22,6 +22,7 @@ DOC_TYPES = ("capital_call", "distribution", "capital_account_statement")
 DOC_STATUSES = ("uploaded", "processing", "needs_review", "rejected", "completed")
 TXN_TYPES = ("capital_call", "distribution", "fee", "return_of_capital")
 TXN_STATUSES = ("draft", "posted", "rejected")
+STATEMENT_STATUSES = ("draft", "posted")
 SEVERITIES = ("info", "warning", "error")
 
 
@@ -123,6 +124,12 @@ class Document(Base):
     round_id: Mapped[int | None] = mapped_column(ForeignKey("rounds.id"))
     match_json: Mapped[str | None] = mapped_column(Text)
     matched_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
+    # Pipeline (Part 8). pipeline_step is written before each step starts, so
+    # after a run it names the last step reached ("finish" on a full run).
+    pipeline_step: Mapped[str | None] = mapped_column(Text)
+    pipeline_error: Mapped[str | None] = mapped_column(Text)  # uncaught exception message only
+    pipeline_stop_reason: Mapped[str | None] = mapped_column(Text)  # why it ended early
+    pipeline_finished_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
     created_at = created_at_col()
     updated_at = updated_at_col()
 
@@ -165,6 +172,8 @@ class Transaction(Base):
     confidence: Mapped[float | None] = mapped_column(Float)
     source_page: Mapped[int | None] = mapped_column(Integer)
     source_quote: Mapped[str | None] = mapped_column(Text)
+    # Extraction field the row was built from, e.g. "total_called_amount" or "line_items[1]" (Part 8).
+    source_field: Mapped[str | None] = mapped_column(Text)
     posted_at = mapped_column(DateTime(timezone=True), nullable=True)
     posted_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at = created_at_col()
@@ -173,14 +182,19 @@ class Transaction(Base):
 
 class Statement(Base):
     __tablename__ = "statements"
-    __table_args__ = (UniqueConstraint("holding_id", "as_of_date"),)
+    __table_args__ = (
+        UniqueConstraint("holding_id", "as_of_date"),
+        CheckConstraint(_in("status", STATEMENT_STATUSES), name="status"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
-    holding_id: Mapped[int] = mapped_column(ForeignKey("holdings.id"), nullable=False)
+    # NULL only on a draft from a document that has not matched a holding yet (Part 8).
+    holding_id: Mapped[int | None] = mapped_column(ForeignKey("holdings.id"), nullable=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), nullable=False)
     as_of_date = mapped_column(Date, nullable=False)
     ending_capital_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     contributions_to_date_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     distributions_to_date_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="draft", server_default="draft")
     created_at = created_at_col()
     updated_at = updated_at_col()
 

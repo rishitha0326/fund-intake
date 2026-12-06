@@ -96,7 +96,7 @@ def _lenient_date(value):
 
 def flatten_for_validation(raw: dict) -> dict:
     """The flatten_for_storage shape built from stored extraction JSON, plus
-    field_meta ({name: {"confidence", "page"}}). Never raises for bad values:
+    field_meta ({name: {"confidence", "page", "quote"}}). Never raises for bad values:
     they are kept so the validator can report them."""
     out: dict = {}
     meta: dict = {}
@@ -105,7 +105,7 @@ def flatten_for_validation(raw: dict) -> dict:
             continue
         f = f or {}
         value = f.get("value")
-        meta[name] = {"confidence": f.get("confidence"), "page": f.get("page")}
+        meta[name] = {"confidence": f.get("confidence"), "page": f.get("page"), "quote": f.get("quote")}
         if name in MONEY_FIELDS:
             out[f"{name}_cents"] = _lenient_cents(value)
         elif name in DATE_FIELDS:

@@ -37,7 +37,7 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 - A running `uvicorn --reload` applies new migration files to app.db as soon as they are written. Stop it before autogenerating, or review the draft first.
 
 ## API (Part 2)
-- `POST /documents` (multipart `file`): 201 created `{id, status, filename, sha256, page_count}`; 409 duplicate `{status, existing_document_id, alert_id}` (also writes a `duplicate_document` alert); 422 invalid `{detail}`.
+- `POST /documents` (multipart `file`): 202 accepted `{id, status: "created", filename, sha256, page_count, document_status: "uploaded"}` and schedules the pipeline (Part 8); 409 duplicate `{status, existing_document_id, alert_id}` (also writes a `duplicate_document` alert); 422 invalid `{detail}`.
 - `GET /documents` newest first; `GET /documents/{id}`; `GET /documents/{id}/file` streams the PDF (404 if missing).
 - `GET /alerts` unresolved, newest first; `POST /alerts/{id}/resolve` sets resolved_at (404 if missing).
 - Files are stored by content hash at `STORAGE_DIR/<sha[:2]>/<sha>.pdf` (`STORAGE_DIR` env, default `./storage`, gitignored). Upload limit: `config.MAX_UPLOAD_BYTES` (25 MB).
@@ -55,7 +55,7 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 - Input: first two pages' text, at most 6000 characters in total. If neither page has text, the PDF goes as a base64 document block.
 - Code validates the tool call. No tool_use block, a bad enum or a bad confidence gives `unsupported`, confidence 0, reason "classifier returned no usable result".
 - `classifier.decide_status(result, threshold, filename)`: unsupported gives `rejected` plus an `unsupported_document` alert (warning); supported with confidence >= 0.8 gives `uploaded`; below 0.8 gives `needs_review` plus a `low_confidence_classification` alert (warning). Threshold: `config.CLASSIFICATION_THRESHOLD` (env, default 0.8).
-- Upload flow: document and pages commit with status `processing`, then the model is called with no transaction open, then status, classification columns and any alert commit together. Any classifier exception (network, API, missing key) gives `needs_review` plus a `classification_failed` alert (error); the upload still returns 201 (`document_status` in the body). Duplicates never reach the classifier.
+- Upload flow: document and pages commit with status `processing`, then the model is called with no transaction open, then status, classification columns and any alert commit together. Any classifier exception (network, API, missing key) gives `needs_review` plus a `classification_failed` alert (error); the upload returns 202 before any of this runs (Part 8). Duplicates never reach the classifier.
 - `POST /documents/{id}/classify` reruns classification: 409 unless status is `needs_review` or `rejected` with no posted transactions, 404 if the document or its file is missing. A rerun resolves the open classification alerts it replaces.
 - `llm.get_client()` returns the SDK wrapper (`LLMClient.create_message`) and raises `MissingAPIKeyError` without ANTHROPIC_API_KEY. In tests the autouse `fake_llm` fixture (tests/conftest.py) swaps in `tests/fakes.FakeClassifierClient` and blocks the real client.
 - Live check (real API, costs a few cents, skipped by default): `cd backend && RUN_LIVE=1 pytest ../tests -m live -q`
@@ -93,3 +93,36 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 - Alerts: `fund_unmatched`, `investor_unmatched`, `holding_not_found`, `round_unmatched` (warning); `fund_ambiguous`, `investor_ambiguous`, `identity_conflict`, `round_conflict` (error). `services.match_and_record` stores `match_json`, `matched_at`, `fund_id`/`holding_id`/`round_id`, alerts and status in one transaction, resolving its own earlier open alerts. Status `processing` only when every step matched and no classification/extraction alert or validation error is open; otherwise `needs_review`.
 - Pipeline: matching runs after every validation (upload, `POST /extract`, `POST /validate`) unless the document is rejected or has no extraction. `POST /documents/{id}/match` reruns it; `GET /documents/{id}/match` returns match_json (404 if none). `POST /documents/{id}/match/override` `{fund_id, investor_id, round_id}` (each optional, missing ones keep the current match) records `method: "manual"` with the replaced automatic report under `previous`, resolves the matching alerts, and sets `processing` only if the holding resolves and, for capital_call and distribution, a round is set (else `needs_review` with a `holding_not_found` or `round_unmatched` alert). Re-match and override return 409 with posted transactions or a rejected/unextracted document; override returns 422 for an unknown id or a round of another fund or type.
 - Tests that upload into their own database call `conftest.seed_reference_data(engine)` (seed.py's funds, investors, holdings) so the Granite goldens match fully.
+
+## Pipeline (Part 8)
+- `pipeline.run_pipeline(document_id, session_factory)` runs in FastAPI BackgroundTasks after `POST /documents` (202) and `POST /documents/{id}/reprocess` (202; 409 with posted transactions, 404 if missing). Upload still stores the file and its pages synchronously (an unreadable PDF stays a 422); the row starts as `uploaded` with `pipeline_step` `queued`. Duplicates (409) never schedule it.
+- Steps, in order; each commits `documents.pipeline_step` before it starts, so no transaction is open during a model call:
+  1. `extract_text`: skipped when document_pages exist.
+  2. `classify`: skipped when doc_type is set and no `classification_failed` alert is open. Stops if rejected or any classification alert is open.
+  3. `extract_fields`: skipped when extraction_json exists for the current prompt version. Stops on an open `extraction_failed` alert (missing cassette, API error, invalid output).
+  4. `validate`: always reruns. Errors and warnings do not stop the pipeline.
+  5. `match`: reruns unless match_json has `method: "manual"` (a Part 7 override is kept).
+  6. `create_drafts`: deletes the document's draft transactions and statements and inserts new ones in one transaction (all or none). Rows `drafts.build_drafts` cannot build (amount or date missing) get a `draft_not_created` alert.
+  7. `finish`: status `needs_review` (every finished document waits for a reviewer; nothing posts until Part 9), `pipeline_finished_at`, resolves open `pipeline_error` alerts.
+- A stop keeps the document's status (`rejected` or `needs_review`), records `pipeline_stop_reason`, sets `pipeline_finished_at` and removes draft rows. An uncaught exception sets `needs_review`, `pipeline_error` (`Type: first line`, API keys redacted, no trace) and one open `pipeline_error` alert (error). No run leaves a document in `uploaded` or `processing`.
+- Idempotent: `services._reconcile_alerts` keeps an open alert that a rerun reports again (same type, severity, message) and resolves the rest, so a reprocess on the same data adds no alert rows and gives the same drafts.
+- The Part 4-7 endpoints (`classify`, `extract`, `validate`, `match`, `match/override`) end with `pipeline.finalize`: the same stop checks, then `create_drafts` and `finish`, so drafts follow the latest match.
+- Read: `GET /documents/{id}/transactions` (drafts and posted, with amount_cents, amount, confidence, source_field, source_page, source_quote), `GET /documents/{id}/statements`, `GET /transactions?status=draft|posted|rejected`. `GET /documents/{id}` adds pipeline_step, pipeline_error, pipeline_stop_reason, pipeline_finished_at.
+- Schema (migration b3c8d1e2f4a5): documents pipeline columns and transactions.source_field are plain ADD COLUMNs; statements was rebuilt by hand (nothing references it) for a nullable holding_id and `status` (`draft`/`posted`, CHECK).
+
+### Transaction mapping (backend/drafts.py, pure functions)
+Every row is `draft`, gets the document's holding_id (null when unmatched; alerts flag it) and, for calls and distributions, its round_id. Confidence is the minimum confidence of the fields the row was built from; source_page and source_quote come from the amount field.
+
+| Document | Row type | Amount | Effective date | source_field |
+|---|---|---|---|---|
+| capital_call | capital_call | total_called_amount, less the fee line items when the total equals capital_call items + fees (fee-inclusive, as in both goldens) | notice_date | `total_called_amount` or `total_called_amount (less fees)` |
+| capital_call | fee | each fee line item | notice_date | `line_items[i]` |
+| capital_call | return_of_capital | each return_of_capital line item | notice_date | `line_items[i]` |
+| distribution | distribution | gross_distribution_amount | payment_date | `gross_distribution_amount` |
+| distribution | fee | each fee line item | payment_date | `line_items[i]` |
+| distribution | return_of_capital | return_of_capital_amount, only when > 0 | payment_date | `return_of_capital_amount (included in gross)` |
+| capital_account_statement | (no transactions) one draft statement | as_of_date, ending_capital, contributions_to_date, distributions_to_date | | |
+
+- Not rows: capital_call line items (the total covers them), `other` items, and on distributions the distribution and return_of_capital line items (covered by gross and return_of_capital_amount). They stay in extraction_json; `DraftSet.not_imported` lists them for the review screen.
+- Money distributed = sum of `distribution` rows only. The return_of_capital row is part of the gross and must never be added again. Money called = capital_call rows + fee rows, which equals a fee-inclusive total_called_amount.
+- Tests: `tests/fakes_llm.FakeLLM` serves classification and extraction from the goldens (confidence 0.95, `confidence_override`, `value_override`, `classify_error`); `tests/test_pipeline.py` (1-14) and `tests/test_drafts.py` (15-17 and the mapping rules).

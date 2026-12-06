@@ -49,7 +49,7 @@ def test_upload_valid_pdf_creates_row_and_file(env, make_pdf):
     client, Session, storage = env
     r = upload(client, make_pdf(pages=2))
 
-    assert r.status_code == 201
+    assert r.status_code == 202
     body = r.json()
     assert body["status"] == "created"
     assert body["filename"] == "notice.pdf"
@@ -59,7 +59,9 @@ def test_upload_valid_pdf_creates_row_and_file(env, make_pdf):
     assert len(files_in(storage)) == 1
     with Session() as db:
         doc = db.get(Document, body["id"])
-        assert doc.status == "processing"  # classified, extracted, validated clean
+        # The pipeline ran in the background: classified, extracted, validated
+        # clean, matched, drafts created, then left for review (Part 8).
+        assert doc.status == "needs_review" and doc.pipeline_step == "finish"
         assert doc.storage_path == f"{body['sha256'][:2]}/{body['sha256']}.pdf"
 
 

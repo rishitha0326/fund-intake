@@ -54,7 +54,7 @@ def alerts(Session, doc_id, type_):
 def test_uploaded_document_is_extracted_and_stored(env, fake_extraction):
     client, Session = env
     r = upload(client, make_capital_call_fixture())
-    assert r.status_code == 201 and r.json()["document_status"] == "processing"
+    assert r.status_code == 202 and r.json()["document_status"] == "uploaded"
     doc = get_doc(Session, r.json()["id"])
     stored = json.loads(doc.extraction_json)
     assert stored["total_called_amount"]["value"] == "106250.00"
@@ -78,7 +78,7 @@ def test_real_replay_client_extracts_golden_upload(env, fake_extraction):
     assert json.loads(doc.extraction_json)["due_date"]["value"] == expected["fields"]["due_date"]
     # The recorded total includes the fee (106,250 = 100,000 + 6,250), which
     # call_total_mismatch accepts, so the real extraction validates clean.
-    assert doc.status == "processing"
+    assert doc.status == "needs_review" and doc.pipeline_step == "finish"
     assert json.loads(doc.validation_json)["findings"] == []
 
 
@@ -86,7 +86,7 @@ def test_missing_cassette_keeps_document_for_review(env, fake_extraction):
     client, Session = env
     fake_extraction.client = FakeExtractionClient(error=CassetteMissing("/tmp/x.json"))
     r = upload(client, make_capital_call_fixture())
-    assert r.status_code == 201
+    assert r.status_code == 202
     doc = get_doc(Session, r.json()["id"])
     assert doc.status == "needs_review"
     assert doc.extraction_json is None
@@ -123,7 +123,8 @@ def test_extract_endpoint_retries_and_restores_status(env, fake_extraction):
     r = client.post(f"/documents/{doc_id}/extract")
     assert r.status_code == 200
     body = r.json()
-    assert body["skipped"] is False and body["status"] == "processing"
+    assert body["skipped"] is False and body["status"] == "needs_review"
+    assert get_doc(Session, doc_id).pipeline_step == "finish"
     assert body["extraction"]["round_number"]["value"] == 4
     [alert] = alerts(Session, doc_id, "extraction_failed")
     assert alert.resolved_at is not None

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -78,9 +78,10 @@ def register_document(file_bytes: bytes, filename: str, db: Session) -> Register
     doc = Document(
         sha256=sha,
         filename=filename,
-        # "processing" until classification below sets the real status. The
-        # model call happens after this commit so no write lock is held during it.
-        status="processing",
+        # Classification, extraction, validation, matching and drafts run later
+        # in the background pipeline (pipeline.run_pipeline, Part 8).
+        status="uploaded",
+        pipeline_step="queued",
         storage_path=stored.storage_path,
         page_count=page_count,
     )
@@ -116,13 +117,36 @@ def register_document(file_bytes: bytes, filename: str, db: Session) -> Register
             storage.delete_file(stored.storage_path)
         raise
 
-    # Duplicates returned above, so they never reach the classifier.
-    classify_and_record(db, doc, pages, file_bytes)
-    if doc.status == "uploaded":
-        extract_and_record(db, doc, pages, file_bytes)
+    # Duplicates returned above, so they never reach the pipeline. Text
+    # extraction stays here (no model call) so an unreadable PDF is still a 422.
     return RegisterResult(
         "created", doc.id, sha256=sha, page_count=page_count, document_status=doc.status
     )
+
+
+# ---- Alerts -------------------------------------------------------------------
+
+def _reconcile_alerts(db: Session, doc: Document, types: tuple[str, ...],
+                      wanted: list[tuple[str, str, str]], now: datetime) -> None:
+    """Make the open alerts of these types equal `wanted` ((type, severity, message)).
+
+    An open alert that is wanted again stays as it is, so rerunning a step on
+    the same data (pipeline reprocess, Part 8) adds no alert rows. Open alerts
+    that are no longer wanted are resolved; new ones are added.
+    """
+    open_alerts = list(db.scalars(
+        select(Alert).where(Alert.document_id == doc.id, Alert.type.in_(types), Alert.resolved_at.is_(None))
+        .order_by(Alert.id)
+    ))
+    for type_, severity, message in wanted:
+        match = next((a for a in open_alerts
+                      if (a.type, a.severity, a.message) == (type_, severity, message)), None)
+        if match is not None:
+            open_alerts.remove(match)
+        else:
+            db.add(Alert(type=type_, severity=severity, document_id=doc.id, message=message))
+    for alert in open_alerts:
+        alert.resolved_at = now
 
 
 # ---- Classification (Part 4) -----------------------------------------------
@@ -140,23 +164,12 @@ def classify_and_record(db: Session, doc: Document, pages: list[PageText], pdf_b
     _record_result(db, doc, result)
 
 
-def _resolve_open_classification_alerts(db: Session, doc: Document, now: datetime) -> None:
-    db.execute(
-        update(Alert)
-        .where(
-            Alert.document_id == doc.id,
-            Alert.type.in_(CLASSIFICATION_ALERT_TYPES),
-            Alert.resolved_at.is_(None),
-        )
-        .values(resolved_at=now)
-    )
-
-
 def _record_result(db: Session, doc: Document, result: ClassificationResult) -> None:
     now = datetime.now(timezone.utc)
     status, alert = decide_status(result, config.CLASSIFICATION_THRESHOLD, filename=doc.filename)
     try:
-        _resolve_open_classification_alerts(db, doc, now)
+        _reconcile_alerts(db, doc, CLASSIFICATION_ALERT_TYPES,
+                          [(alert.type, alert.severity, alert.message)] if alert is not None else [], now)
         doc.status = status
         # doc_type only ever holds a supported type (schema CHECK); "unsupported" is NULL + rejected.
         doc.doc_type = result.doc_type if result.doc_type in SUPPORTED_TYPES else None
@@ -164,8 +177,6 @@ def _record_result(db: Session, doc: Document, result: ClassificationResult) -> 
         doc.classification_reason = result.reason
         doc.classified_by_model = config.CLASSIFIER_MODEL
         doc.classified_at = now
-        if alert is not None:
-            db.add(Alert(type=alert.type, severity=alert.severity, document_id=doc.id, message=alert.message))
         db.commit()
     except BaseException:
         db.rollback()
@@ -176,19 +187,12 @@ def _record_failure(db: Session, doc: Document, error: Exception) -> None:
     now = datetime.now(timezone.utc)
     detail = str(error) if isinstance(error, llm.MissingAPIKeyError) else type(error).__name__
     try:
-        _resolve_open_classification_alerts(db, doc, now)
         doc.status = "needs_review"
-        db.add(
-            Alert(
-                type="classification_failed",
-                severity="error",
-                document_id=doc.id,
-                message=(
-                    f"{doc.filename} could not be classified ({detail}). "
-                    "It was kept for review; retry classification when the service is available."
-                ),
-            )
-        )
+        _reconcile_alerts(db, doc, CLASSIFICATION_ALERT_TYPES, [(
+            "classification_failed", "error",
+            f"{doc.filename} could not be classified ({detail}). "
+            "It was kept for review; retry classification when the service is available.",
+        )], now)
         db.commit()
     except BaseException:
         db.rollback()
@@ -255,7 +259,20 @@ def _clear_extraction(db: Session, doc: Document) -> None:
     db.commit()
 
 
+def has_current_extraction(doc: Document) -> bool:
+    return doc.extraction_json is not None and doc.extraction_prompt_version == extractor.EXTRACTION_PROMPT_VERSION
+
+
 def extract_and_record(db: Session, doc: Document, pages: list[PageText], pdf_bytes: bytes) -> bool:
+    """extract_fields, then validation and matching when it ran and succeeded."""
+    ran = extract_fields(db, doc, pages, pdf_bytes)
+    if ran and has_current_extraction(doc) and not _open_alerts(db, doc, EXTRACTION_ALERT_TYPES):
+        validate_and_record(db, doc)
+        match_after_validation(db, doc)
+    return ran
+
+
+def extract_fields(db: Session, doc: Document, pages: list[PageText], pdf_bytes: bytes) -> bool:
     """Extract fields with the cassette client (replay by default) and store them.
 
     Returns False when skipped because extraction_json already exists for the
@@ -263,7 +280,7 @@ def extract_and_record(db: Session, doc: Document, pages: list[PageText], pdf_by
     output, unparseable money) keeps the document, sets needs_review and adds an
     extraction_failed alert; the stored file is never touched.
     """
-    if doc.extraction_json is not None and doc.extraction_prompt_version == extractor.EXTRACTION_PROMPT_VERSION:
+    if has_current_extraction(doc):
         return False
     try:
         result = extractor.extract_document(doc.doc_type, pages, pdf_bytes, extractor.get_extraction_client())
@@ -290,26 +307,18 @@ def extract_and_record(db: Session, doc: Document, pages: list[PageText], pdf_by
     except BaseException:
         db.rollback()
         raise
-    validate_and_record(db, doc)
-    match_after_validation(db, doc)
     return True
 
 
 def _record_extraction_failure(db: Session, doc: Document, error: Exception) -> None:
     detail = str(error).splitlines()[0][:300] if str(error) else type(error).__name__
     try:
-        for alert in _open_alerts(db, doc, EXTRACTION_ALERT_TYPES):  # one open alert per document
-            alert.resolved_at = datetime.now(timezone.utc)
         doc.status = "needs_review"
-        db.add(Alert(
-            type="extraction_failed",
-            severity="error",
-            document_id=doc.id,
-            message=(
-                f"Fields could not be extracted from {doc.filename} ({type(error).__name__}: {detail}). "
-                f"It was kept for review; retry with POST /documents/{doc.id}/extract."
-            ),
-        ))
+        _reconcile_alerts(db, doc, EXTRACTION_ALERT_TYPES, [(  # one open alert per document
+            "extraction_failed", "error",
+            f"Fields could not be extracted from {doc.filename} ({type(error).__name__}: {detail}). "
+            f"It was kept for review; retry with POST /documents/{doc.id}/extract or /reprocess.",
+        )], datetime.now(timezone.utc))
         db.commit()
     except BaseException:
         db.rollback()
@@ -367,13 +376,11 @@ def validate_and_record(db: Session, doc: Document) -> ValidationReport:
     )
     now = datetime.now(timezone.utc)
     try:
-        for alert in _open_alerts(db, doc, validation_alert_types()):
-            alert.resolved_at = now
+        _reconcile_alerts(db, doc, validation_alert_types(), [
+            (finding.code, finding.severity.value, _alert_message(doc, finding)) for finding in report.findings
+        ], now)
         doc.validation_json = json.dumps(report.to_dict())
         doc.validated_at = now
-        for finding in report.findings:
-            db.add(Alert(type=finding.code, severity=finding.severity.value, document_id=doc.id,
-                         message=_alert_message(doc, finding)))
         blocked = bool(_open_alerts(db, doc, CLASSIFICATION_ALERT_TYPES + EXTRACTION_ALERT_TYPES))
         doc.status = "needs_review" if report.has_errors or blocked else "processing"
         db.commit()
@@ -443,16 +450,16 @@ def match_and_record(db: Session, doc: Document) -> MatchReport:
     try:
         report = match_document(doc, extraction, db)
         now = report.matched_at
-        _resolve_matching_alerts(db, doc, now)
+        wanted = []
+        for step, result in report.unresolved:
+            alert_type, severity = alert_for(step, result)
+            wanted.append((alert_type, severity, _matching_alert_message(doc, step, result)))
+        _reconcile_alerts(db, doc, MATCHING_ALERT_TYPES, wanted, now)
         doc.fund_id = report.entity_id("fund")
         doc.holding_id = report.entity_id("holding")
         doc.round_id = report.entity_id("round")
         doc.match_json = json.dumps(report.to_dict())
         doc.matched_at = now
-        for step, result in report.unresolved:
-            alert_type, severity = alert_for(step, result)
-            db.add(Alert(type=alert_type, severity=severity, document_id=doc.id,
-                         message=_matching_alert_message(doc, step, result)))
         doc.status = "processing" if report.fully_matched and not _blocked_before_matching(db, doc) \
             else "needs_review"
         db.commit()

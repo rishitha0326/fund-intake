@@ -47,7 +47,7 @@ def count(Session, model, *where):
 def test_upload_text_pdf_creates_page_rows(env):
     client, Session, _ = env
     r = upload(client, make_text_pdf(THREE_PAGES))
-    assert r.status_code == 201
+    assert r.status_code == 202
     doc_id = r.json()["id"]
     assert count(Session, DocumentPage, DocumentPage.document_id == doc_id) == 3
     detail = client.get(f"/documents/{doc_id}").json()
@@ -62,7 +62,7 @@ def test_upload_image_only_pdf_flags_pages(env):
     assert len(pages) == 2 and not any(p.has_text for p in pages)
     detail = client.get(f"/documents/{doc_id}").json()
     assert detail["has_text_pages"] == 0 and detail["total_pages"] == 2
-    assert detail["status"] == "processing"
+    assert detail["status"] == "needs_review" and detail["pipeline_step"] == "finish"
 
 
 def test_pages_endpoint_hides_text_unless_asked(env):
@@ -91,7 +91,7 @@ def test_duplicate_upload_adds_no_pages(env):
     client, Session, _ = env
     data = make_capital_call_like_pdf()
     first = upload(client, data)
-    assert first.status_code == 201
+    assert first.status_code == 202
     assert count(Session, DocumentPage) == 2
     second = upload(client, data, name="again.pdf")
     assert second.status_code == 409
