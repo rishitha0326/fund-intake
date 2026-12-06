@@ -81,3 +81,26 @@ def storage_tmp(tmp_path, monkeypatch):
     path = tmp_path / "storage"
     monkeypatch.setattr(config, "STORAGE_DIR", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def fake_extraction(request, monkeypatch):
+    """Uploads never read real cassettes or call the API unless a test opts in.
+
+    extractor.get_extraction_client returns fake_extraction.client (a
+    FakeExtractionClient that returns the golden values for the requested type).
+    Tests set fake_extraction.client to change that, or fake_extraction.use_real()
+    to go back to the real replay client.
+    """
+    if request.node.get_closest_marker("live"):
+        yield None
+        return
+    import extractor
+    from fakes import FakeExtractionClient
+
+    holder = type("FakeExtraction", (), {})()
+    holder.client = FakeExtractionClient()
+    real = extractor.get_extraction_client
+    holder.use_real = lambda: monkeypatch.setattr(extractor, "get_extraction_client", real)
+    monkeypatch.setattr(extractor, "get_extraction_client", lambda *a, **k: holder.client)
+    yield holder

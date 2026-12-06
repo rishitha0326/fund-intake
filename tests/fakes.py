@@ -33,3 +33,79 @@ class FakeClassifierClient:
     @property
     def call_count(self) -> int:
         return len(self.calls)
+
+
+# ---- Part 5 extraction doubles -------------------------------------------------
+
+def field(value, page=1, confidence=0.99, quote=None):
+    return {"value": value, "confidence": confidence if value is not None else 0.0,
+            "page": page if value is not None else None,
+            "quote": (quote if quote is not None else str(value)) if value is not None else None}
+
+
+def extraction_input(expected: dict) -> dict:
+    """A valid record_extraction tool input that reproduces a golden dict exactly."""
+    data = {name: field(value) for name, value in expected["fields"].items()}
+    if expected["doc_type"] != "capital_account_statement":
+        data["line_items"] = [
+            {"item_type": i["item_type"], "description": i["description"],
+             "amount": field(i["amount"]), "page": 1}
+            for i in expected["line_items"]
+        ]
+    return data
+
+
+def extraction_response(tool_input, response_id="msg_test", name="record_extraction"):
+    block = SimpleNamespace(type="tool_use", id="toolu_x", name=name, input=tool_input)
+    return SimpleNamespace(id=response_id, content=[block], stop_reason="tool_use",
+                           usage=SimpleNamespace(input_tokens=10, output_tokens=5))
+
+
+class SequenceClient:
+    """Returns the given responses in order, recording each request."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    def create_message(self, **params):
+        self.calls.append(params)
+        item = self.responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _doc_type_of_request(params) -> str:
+    props = params["tools"][0]["input_schema"]["properties"]
+    if "due_date" in props:
+        return "capital_call"
+    if "payment_date" in props:
+        return "distribution"
+    return "capital_account_statement"
+
+
+class FakeExtractionClient:
+    """Stands in for the cassette client in upload tests. Returns a valid
+    extraction for whatever type is requested (the golden values), or raises."""
+
+    GOLDEN_BY_TYPE = {
+        "capital_call": "capital_call_granite",
+        "distribution": "distribution_granite",
+        "capital_account_statement": "statement_granite",
+    }
+
+    def __init__(self, error=None, tool_input=None):
+        self.error = error
+        self.tool_input = tool_input
+        self.calls: list[dict] = []
+
+    def create_message(self, **params):
+        self.calls.append(params)
+        if self.error is not None:
+            raise self.error
+        if self.tool_input is not None:
+            return extraction_response(self.tool_input)
+        from fixtures import GOLDEN_FIXTURES
+        _, expected = GOLDEN_FIXTURES[self.GOLDEN_BY_TYPE[_doc_type_of_request(params)]]()
+        return extraction_response(extraction_input(expected))

@@ -1,0 +1,26 @@
+{
+  "doc_type": "capital_call",
+  "fields": {
+    "fund_name": "Cedar Ridge Infrastructure Fund II LP",
+    "investor_name": "Birch Street Holdings, LLC",
+    "account_number": "CRI-2207-B",
+    "notice_date": "2027-01-15",
+    "due_date": "2027-02-05",
+    "round_number": 7,
+    "commitment_amount": "750000.00",
+    "total_called_amount": "48500.00",
+    "currency": "USD"
+  },
+  "line_items": [
+    {
+      "item_type": "fee",
+      "description": "Management Fee - Q1 2027",
+      "amount": "3500.00"
+    },
+    {
+      "item_type": "capital_call",
+      "description": "Drawdown for Portfolio Investments",
+      "amount": "45000.00"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Document intake: validate, de-duplicate by SHA-256, store, record, classify."""
+"""Document intake: validate, de-duplicate by SHA-256, store, record, classify, extract."""
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -9,11 +9,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import config
+import extractor
 import llm
 import storage
 from classifier import SUPPORTED_TYPES, ClassificationResult, classify_document, decide_status
 from extraction_text import PageText, extract_pages
 from models import Alert, Document, DocumentPage, Transaction
+from parse_extraction import flatten_for_storage
 from uploads import validate_pdf
 
 log = logging.getLogger(__name__)
@@ -23,7 +25,7 @@ CLASSIFICATION_ALERT_TYPES = ("unsupported_document", "low_confidence_classifica
 RECLASSIFY_STATUSES = ("needs_review", "rejected")
 
 
-class ExtractionError(Exception):
+class PdfTextError(Exception):
     """The PDF passed validation but its text could not be extracted."""
 
 
@@ -59,7 +61,7 @@ def _duplicate(db: Session, existing: Document, filename: str) -> RegisterResult
 
 def register_document(file_bytes: bytes, filename: str, db: Session) -> RegisterResult:
     """Raises uploads.ValidationError if the file is not an acceptable PDF, or
-    ExtractionError if its text cannot be read (nothing is stored in that case)."""
+    PdfTextError if its text cannot be read (nothing is stored in that case)."""
     page_count = validate_pdf(file_bytes)
     sha = storage.sha256_hex(file_bytes)
 
@@ -84,7 +86,7 @@ def register_document(file_bytes: bytes, filename: str, db: Session) -> Register
         try:
             pages = extract_pages(storage.absolute_path(stored.storage_path))
         except Exception as e:
-            raise ExtractionError(str(e)) from e
+            raise PdfTextError(str(e)) from e
         db.add_all(
             DocumentPage(
                 document_id=doc.id,
@@ -112,6 +114,8 @@ def register_document(file_bytes: bytes, filename: str, db: Session) -> Register
 
     # Duplicates returned above, so they never reach the classifier.
     classify_and_record(db, doc, pages, file_bytes)
+    if doc.status == "uploaded":
+        extract_and_record(db, doc, pages, file_bytes)
     return RegisterResult(
         "created", doc.id, sha256=sha, page_count=page_count, document_status=doc.status
     )
@@ -201,10 +205,7 @@ def reclassify_document(db: Session, doc: Document) -> None:
         raise ReclassifyNotAllowed(
             f"Document {doc.id} has status {doc.status!r}; only needs_review or rejected documents can be reclassified."
         )
-    posted = db.scalar(
-        select(Transaction.id).where(Transaction.document_id == doc.id, Transaction.status == "posted").limit(1)
-    )
-    if posted is not None:
+    if _has_posted_transactions(db, doc):
         raise ReclassifyNotAllowed(f"Document {doc.id} has posted transactions and cannot be reclassified.")
 
     path = storage.absolute_path(doc.storage_path) if doc.storage_path else None
@@ -214,4 +215,115 @@ def reclassify_document(db: Session, doc: Document) -> None:
         select(DocumentPage).where(DocumentPage.document_id == doc.id).order_by(DocumentPage.page_number)
     )
     pages = [PageText(r.page_number, r.text, r.char_count, r.has_text) for r in rows]
-    classify_and_record(db, doc, pages, path.read_bytes())
+    pdf_bytes = path.read_bytes()
+    previous_type = doc.doc_type
+    classify_and_record(db, doc, pages, pdf_bytes)
+    if doc.doc_type != previous_type and doc.extraction_json is not None:
+        _clear_extraction(db, doc)  # the stored fields belong to the old type
+    if doc.status == "uploaded":
+        extract_and_record(db, doc, pages, pdf_bytes)
+
+
+# ---- Extraction (Part 5) -----------------------------------------------------
+
+EXTRACTION_ALERT_TYPES = ("extraction_failed",)
+
+
+class ExtractNotAllowed(Exception):
+    """The document's state does not allow extraction."""
+
+
+def _has_posted_transactions(db: Session, doc: Document) -> bool:
+    return db.scalar(
+        select(Transaction.id).where(Transaction.document_id == doc.id, Transaction.status == "posted").limit(1)
+    ) is not None
+
+
+def _open_alerts(db: Session, doc: Document, types: tuple[str, ...]) -> list[Alert]:
+    return list(db.scalars(
+        select(Alert).where(Alert.document_id == doc.id, Alert.type.in_(types), Alert.resolved_at.is_(None))
+    ))
+
+
+def _clear_extraction(db: Session, doc: Document) -> None:
+    doc.extraction_json = doc.extraction_model = doc.extraction_prompt_version = None
+    doc.extracted_at = None
+    db.commit()
+
+
+def extract_and_record(db: Session, doc: Document, pages: list[PageText], pdf_bytes: bytes) -> bool:
+    """Extract fields with the cassette client (replay by default) and store them.
+
+    Returns False when skipped because extraction_json already exists for the
+    current prompt version. Any failure (missing cassette, API error, invalid
+    output, unparseable money) keeps the document, sets needs_review and adds an
+    extraction_failed alert; the stored file is never touched.
+    """
+    if doc.extraction_json is not None and doc.extraction_prompt_version == extractor.EXTRACTION_PROMPT_VERSION:
+        return False
+    try:
+        result = extractor.extract_document(doc.doc_type, pages, pdf_bytes, extractor.get_extraction_client())
+        flatten_for_storage(result.extraction)  # money must convert to cents exactly; ValueError otherwise
+    except Exception as e:
+        log.warning("extraction failed for document %s: %s", doc.id, type(e).__name__)
+        _record_extraction_failure(db, doc, e)
+        return True
+
+    now = datetime.now(timezone.utc)
+    try:
+        had_failure = bool(_open_alerts(db, doc, EXTRACTION_ALERT_TYPES))
+        for alert in _open_alerts(db, doc, EXTRACTION_ALERT_TYPES):
+            alert.resolved_at = now
+        doc.extraction_json = result.extraction.model_dump_json()
+        doc.extraction_model = result.model
+        doc.extraction_prompt_version = result.prompt_version
+        doc.extracted_at = now
+        # A retry that fixes the only open problem returns the document to the normal flow.
+        if (doc.status == "needs_review" and had_failure
+                and not _open_alerts(db, doc, CLASSIFICATION_ALERT_TYPES)):
+            doc.status = "uploaded"
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return True
+
+
+def _record_extraction_failure(db: Session, doc: Document, error: Exception) -> None:
+    detail = str(error).splitlines()[0][:300] if str(error) else type(error).__name__
+    try:
+        for alert in _open_alerts(db, doc, EXTRACTION_ALERT_TYPES):  # one open alert per document
+            alert.resolved_at = datetime.now(timezone.utc)
+        doc.status = "needs_review"
+        db.add(Alert(
+            type="extraction_failed",
+            severity="error",
+            document_id=doc.id,
+            message=(
+                f"Fields could not be extracted from {doc.filename} ({type(error).__name__}: {detail}). "
+                f"It was kept for review; retry with POST /documents/{doc.id}/extract."
+            ),
+        ))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def extract_existing_document(db: Session, doc: Document) -> bool:
+    """POST /documents/{id}/extract. Returns False if skipped (already extracted for this prompt version)."""
+    if _has_posted_transactions(db, doc):
+        raise ExtractNotAllowed(f"Document {doc.id} has posted transactions and cannot be re-extracted.")
+    if doc.doc_type is None or doc.status in ("rejected", "processing"):
+        raise ExtractNotAllowed(
+            f"Document {doc.id} has status {doc.status!r} and type {doc.doc_type!r}; "
+            "only classified, supported documents can be extracted."
+        )
+    path = storage.absolute_path(doc.storage_path) if doc.storage_path else None
+    if path is None or not path.is_file():
+        raise StoredFileMissing(f"File for document {doc.id} is missing from storage")
+    rows = db.scalars(
+        select(DocumentPage).where(DocumentPage.document_id == doc.id).order_by(DocumentPage.page_number)
+    )
+    pages = [PageText(r.page_number, r.text, r.char_count, r.has_text) for r in rows]
+    return extract_and_record(db, doc, pages, path.read_bytes())

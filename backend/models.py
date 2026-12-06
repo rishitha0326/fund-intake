@@ -108,6 +108,12 @@ class Document(Base):
     classified_by_model: Mapped[str | None] = mapped_column(Text)
     classification_reason: Mapped[str | None] = mapped_column(Text)
     classified_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
+    # Extraction (Part 5). extraction_json is the validated model output as
+    # JSON text (money still as strings); code converts to cents when it uses it.
+    extraction_json: Mapped[str | None] = mapped_column(Text)
+    extraction_model: Mapped[str | None] = mapped_column(Text)
+    extraction_prompt_version: Mapped[str | None] = mapped_column(Text)
+    extracted_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
     created_at = created_at_col()
     updated_at = updated_at_col()
 

@@ -1,0 +1,15 @@
+{
+  "doc_type": "capital_account_statement",
+  "fields": {
+    "fund_name": "Granite Peak Capital Partners III, L.P.",
+    "investor_name": "Alder Family Trust",
+    "account_number": "ACC-1001",
+    "as_of_date": "2026-09-30",
+    "commitment_amount": "1000000.00",
+    "ending_capital_amount": "450000.00",
+    "contributions_to_date": "400000.00",
+    "distributions_to_date": "135000.00",
+    "currency": "USD"
+  },
+  "line_items": []
+}

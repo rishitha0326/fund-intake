@@ -24,7 +24,7 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 ## Commands
 - Backend: `cd backend && uvicorn main:app --reload`
 - Frontend: `cd frontend && npm run dev`
-- Tests: `cd backend && pytest ../tests -q` (Part 1 schema tests: `cd backend && pytest ../tests/test_migrations.py ../tests/test_constraints.py -q`)
+- Tests: `cd backend && pytest ../tests -q` (unset any `ANTHROPIC_API_KEY` in your shell first: it overrides backend/.env) (Part 1 schema tests: `cd backend && pytest ../tests/test_migrations.py ../tests/test_constraints.py -q`)
 
 ## Migrations (Alembic, run from backend/)
 - Apply all: `alembic upgrade head`
@@ -59,3 +59,17 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 - `POST /documents/{id}/classify` reruns classification: 409 unless status is `needs_review` or `rejected` with no posted transactions, 404 if the document or its file is missing. A rerun resolves the open classification alerts it replaces.
 - `llm.get_client()` returns the SDK wrapper (`LLMClient.create_message`) and raises `MissingAPIKeyError` without ANTHROPIC_API_KEY. In tests the autouse `fake_llm` fixture (tests/conftest.py) swaps in `tests/fakes.FakeClassifierClient` and blocks the real client.
 - Live check (real API, costs a few cents, skipped by default): `cd backend && RUN_LIVE=1 pytest ../tests -m live -q`
+
+## Extraction (Part 5)
+- `extractor.extract_document(doc_type, pages, pdf_bytes, client)` calls `config.EXTRACTION_MODEL` (env, default claude-sonnet-5-5) with one tool, `record_extraction`, whose input schema comes from the Pydantic model in `extraction_schemas.py` (keywords strict mode rejects, such as pattern and maxLength, are stripped from the tool schema; Pydantic still enforces them).
+- claude-sonnet-5-5 returns 400 for a forced `tool_choice` (`tool` or `any`). The request uses `tool_choice: auto` plus `strict: true` on the tool, and the system prompt requires the call. A response without the call counts as invalid.
+- Input: every page's text labeled `--- Page N ---`, never truncated; if no page has text, the PDF goes as a base64 document block.
+- Invalid output (Pydantic) is retried once with the error appended; a second failure raises `ExtractionError`. Refusals raise without a retry.
+- `EXTRACTION_PROMPT_VERSION` (now `2026-12-06.1`): bump it whenever the prompt, tool, request shape or a schema changes, then re-record cassettes.
+- Money stays a string in model output (`"12500.00"`, at most 2 decimals). `parse_extraction.flatten_for_storage` converts to `*_cents` with money.to_cents and raises `ValueError` naming the field. No totals are checked yet (Part 6).
+- Cassettes (`llm_cassette.CassetteClient`): `tests/cassettes/<prompt_version>/<sha256 of canonical request JSON>.json`, request and response only. `replay` (default) never calls the API and raises `CassetteMissing` with the expected path; `record` needs `RECORD_CASSETTES=1`.
+- Record: `cd backend && RECORD_CASSETTES=1 python scripts/record_cassettes.py` (real API, prints tokens and cost). Replay eval: `cd backend && pytest ../tests/test_eval_replay.py -q -s`. Thresholds: 100% money and dates, at least 90% text. Never edit `tests/golden/*.json` to match the model.
+- Golden fixtures: `tests/fixtures.GOLDEN_FIXTURES` generators return `(pdf_bytes, expected)`; `tests/golden/<name>.json` must equal `expected` (tested).
+- Upload flow: after classification gives `uploaded`, extraction runs with the replay client and stores `extraction_json`, `extraction_model`, `extraction_prompt_version`, `extracted_at`. Any failure (missing cassette, API error, invalid output) sets `needs_review` plus an `extraction_failed` alert (error); the document and file are kept. Extraction is skipped when `extraction_json` exists for the current prompt version.
+- `POST /documents/{id}/extract`: 409 with posted transactions or when the document is rejected/unclassified, 404 if the document or its file is missing; returns `skipped: true` when already extracted for this prompt version. A successful retry resolves the open `extraction_failed` alert and returns a `needs_review` document to `uploaded` if no classification alert is open. `GET /documents/{id}` includes `extraction`.
+- In tests the autouse `fake_extraction` fixture (conftest.py) replaces `extractor.get_extraction_client` with `tests/fakes.FakeExtractionClient`; call `fake_extraction.use_real()` to read real cassettes.

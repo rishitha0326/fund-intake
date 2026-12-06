@@ -1,0 +1,26 @@
+{
+  "doc_type": "capital_call",
+  "fields": {
+    "fund_name": "Granite Peak Capital Partners III, L.P.",
+    "investor_name": "Alder Family Trust",
+    "account_number": "ACC-1001",
+    "notice_date": "2026-11-14",
+    "due_date": "2026-12-01",
+    "round_number": 4,
+    "commitment_amount": "1000000.00",
+    "total_called_amount": "106250.00",
+    "currency": "USD"
+  },
+  "line_items": [
+    {
+      "item_type": "capital_call",
+      "description": "Capital Call for Investments (10.00% of Commitment)",
+      "amount": "100000.00"
+    },
+    {
+      "item_type": "fee",
+      "description": "Management Fee (Q4 2026)",
+      "amount": "6250.00"
+    }
+  ]
+}

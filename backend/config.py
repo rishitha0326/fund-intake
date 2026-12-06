@@ -20,3 +20,13 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")
 # working directory, i.e. backend/ when run with uvicorn).
 STORAGE_DIR = os.getenv("STORAGE_DIR", "./storage")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+
+# ---- Extraction (Part 5) ------------------------------------------------------
+EXTRACTION_MODEL = os.getenv("EXTRACTION_MODEL", "claude-sonnet-5-5")
+
+# Extraction calls go through llm_cassette.CassetteClient. "replay" (default)
+# serves recorded responses only and never touches the API; "record" calls the
+# API and writes cassettes, and also needs RECORD_CASSETTES=1.
+EXTRACTION_CLIENT_MODE = os.getenv("EXTRACTION_CLIENT_MODE", "replay")
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CASSETTE_DIR = os.getenv("CASSETTE_DIR", os.path.join(_REPO_ROOT, "tests", "cassettes"))

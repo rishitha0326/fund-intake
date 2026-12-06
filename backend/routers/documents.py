@@ -5,14 +5,18 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
 
+import json
+
 import config
 import storage
 from database import get_db
 from models import Alert, Document, DocumentPage
 from services import (
-    ExtractionError,
+    ExtractNotAllowed,
+    PdfTextError,
     ReclassifyNotAllowed,
     StoredFileMissing,
+    extract_existing_document,
     reclassify_document,
     register_document,
 )
@@ -37,6 +41,7 @@ def _doc_detail(d: Document) -> dict:
         "page_count": d.page_count,
         "storage_path": d.storage_path,
         **_classification(d),
+        **_extraction(d),
         "holding_id": d.holding_id,
         "fund_id": d.fund_id,
         "updated_at": d.updated_at,
@@ -49,6 +54,15 @@ def _classification(d: Document) -> dict:
         "classification_reason": d.classification_reason,
         "classified_by_model": d.classified_by_model,
         "classified_at": d.classified_at,
+    }
+
+
+def _extraction(d: Document) -> dict:
+    return {
+        "extraction": json.loads(d.extraction_json) if d.extraction_json else None,
+        "extraction_model": d.extraction_model,
+        "extraction_prompt_version": d.extraction_prompt_version,
+        "extracted_at": d.extracted_at,
     }
 
 
@@ -81,7 +95,7 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
         result = register_document(data, filename, db)
     except ValidationError as e:
         return JSONResponse(status_code=422, content={"detail": str(e)})
-    except ExtractionError:
+    except PdfTextError:
         return JSONResponse(status_code=422, content={"detail": "Could not read this PDF"})
 
     if result.status == "duplicate":
@@ -113,6 +127,18 @@ def classify_existing_document(document_id: int, db: Session = Depends(get_db)):
     except StoredFileMissing as e:
         raise HTTPException(404, str(e))
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_classification(doc)}
+
+
+@router.post("/documents/{document_id}/extract")
+def extract_existing(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    try:
+        ran = extract_existing_document(db, doc)
+    except ExtractNotAllowed as e:
+        raise HTTPException(409, str(e))
+    except StoredFileMissing as e:
+        raise HTTPException(404, str(e))
+    return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, "skipped": not ran, **_extraction(doc)}
 
 
 @router.get("/documents")

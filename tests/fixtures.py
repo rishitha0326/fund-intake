@@ -231,3 +231,209 @@ CLASSIFICATION_FIXTURES = {
     "capital_account_statement": make_capital_account_statement_fixture,
     "unsupported": make_unsupported_letter_fixture,
 }
+
+
+# ---- Part 5 golden extraction fixtures ----------------------------------------
+# Each generator returns (pdf_bytes, expected). `expected` is the exact ground
+# truth drawn into the PDF, in the extraction's normalized form: money as plain
+# decimal strings, dates as YYYY-MM-DD, names exactly as printed. The same dicts
+# are saved as tests/golden/<name>.json; test_golden_files checks they agree.
+# Never edit an expected value to match model output.
+
+def golden_capital_call_granite() -> tuple[bytes, dict]:
+    """Two-page notice (the Part 3 layout): capital call line item plus a fee."""
+    expected = {
+        "doc_type": "capital_call",
+        "fields": {
+            "fund_name": "Granite Peak Capital Partners III, L.P.",
+            "investor_name": "Alder Family Trust",
+            "account_number": "ACC-1001",
+            "notice_date": "2026-11-14",
+            "due_date": "2026-12-01",
+            "round_number": 4,
+            "commitment_amount": "1000000.00",
+            "total_called_amount": "106250.00",
+            "currency": "USD",
+        },
+        "line_items": [
+            {"item_type": "capital_call",
+             "description": "Capital Call for Investments (10.00% of Commitment)", "amount": "100000.00"},
+            {"item_type": "fee", "description": "Management Fee (Q4 2026)", "amount": "6250.00"},
+        ],
+    }
+    return make_capital_call_like_pdf(), expected
+
+
+def golden_capital_call_cedar() -> tuple[bytes, dict]:
+    """A different template: two-column header block, day-month-year dates,
+    "USD" before whole-dollar amounts, the fee listed first."""
+    expected = {
+        "doc_type": "capital_call",
+        "fields": {
+            "fund_name": "Cedar Ridge Infrastructure Fund II LP",
+            "investor_name": "Birch Street Holdings, LLC",
+            "account_number": "CRI-2207-B",
+            "notice_date": "2027-01-15",
+            "due_date": "2027-02-05",
+            "round_number": 7,
+            "commitment_amount": "750000.00",
+            "total_called_amount": "48500.00",
+            "currency": "USD",
+        },
+        "line_items": [
+            {"item_type": "fee", "description": "Management Fee - Q1 2027", "amount": "3500.00"},
+            {"item_type": "capital_call", "description": "Drawdown for Portfolio Investments", "amount": "45000.00"},
+        ],
+    }
+    buf = io.BytesIO()
+    c = _new_canvas(buf)
+    c.setFont("Helvetica-Bold", 16)
+    c.drawCentredString(WIDTH / 2, HEIGHT - 60, "DRAWDOWN REQUEST")
+    c.setFont("Helvetica", 10)
+    c.drawCentredString(WIDTH / 2, HEIGHT - 76, "Cedar Ridge Infrastructure Fund II LP")
+
+    left = [("Investor", "Birch Street Holdings, LLC"), ("Investor Account", "CRI-2207-B"),
+            ("Total Commitment", "USD 750,000")]
+    right = [("Call Number", "7"), ("Date of Notice", "15 January 2027"), ("Payment Due", "5 February 2027")]
+    y = HEIGHT - 120
+    for (l_label, l_val), (r_label, r_val) in zip(left, right):
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(72, y, l_label)
+        c.drawString(330, y, r_label)
+        c.setFont("Helvetica", 10)
+        c.drawString(72, y - 12, l_val)
+        c.drawString(330, y - 12, r_val)
+        y -= 34
+
+    y -= 10
+    c.setFont("Helvetica", 10)
+    for line in (
+        "The General Partner requests the following contribution from the Investor.",
+        "Amounts are stated in United States dollars.",
+    ):
+        c.drawString(72, y, line)
+        y -= 14
+
+    y -= 16
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(72, y, "Item")
+    c.drawRightString(WIDTH - 72, y, "Amount")
+    y -= 16
+    c.setFont("Helvetica", 10)
+    for label, amount in (("Management Fee - Q1 2027", "USD 3,500"),
+                          ("Drawdown for Portfolio Investments", "USD 45,000")):
+        c.drawString(72, y, label)
+        c.drawRightString(WIDTH - 72, y, amount)
+        y -= 15
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(72, y - 4, "Total Payable by Investor")
+    c.drawRightString(WIDTH - 72, y - 4, "USD 48,500")
+    c.setFont("Helvetica", 8)
+    c.drawString(72, 50, "Remit by wire to the Fund account referenced in your subscription documents.")
+    c.showPage()
+    c.save()
+    return buf.getvalue(), expected
+
+
+def golden_distribution_granite() -> tuple[bytes, dict]:
+    """Distribution with a return_of_capital line, a gain and a fee offset."""
+    expected = {
+        "doc_type": "distribution",
+        "fields": {
+            "fund_name": "Granite Peak Capital Partners III, L.P.",
+            "investor_name": "Alder Family Trust",
+            "account_number": "ACC-1001",
+            "notice_date": "2026-10-23",
+            "payment_date": "2026-10-30",
+            "round_number": 2,
+            "gross_distribution_amount": "62500.00",
+            "return_of_capital_amount": "40000.00",
+            "net_distribution_amount": "61250.00",
+            "currency": "USD",
+        },
+        "line_items": [
+            {"item_type": "return_of_capital", "description": "Return of Capital", "amount": "40000.00"},
+            {"item_type": "distribution", "description": "Realized Gain", "amount": "22500.00"},
+            {"item_type": "fee", "description": "Management Fee Offset", "amount": "-1250.00"},
+        ],
+    }
+    pdf = make_text_pdf([
+        "\n".join([
+            "Granite Peak Capital Partners III, L.P.",
+            "DISTRIBUTION NOTICE No. 2",
+            "",
+            "Notice Date: October 23, 2026",
+            "Payment Date: October 30, 2026",
+            "To: Alder Family Trust",
+            "Investor ID: ACC-1001",
+            "All amounts are in U.S. dollars (USD).",
+            "",
+            "Dear Limited Partner,",
+            "Following the sale of the Partnership's interest in Northwind Logistics, the",
+            "General Partner will distribute proceeds to the Limited Partners. Your share",
+            "will be wired to the account on file on the payment date.",
+            "",
+            "Gross Distribution: $62,500.00",
+            "",
+            "Description                                   Amount",
+            "Return of Capital                               $40,000.00",
+            "Realized Gain                                   $22,500.00",
+            "Management Fee Offset                           ($1,250.00)",
+            "Net Distribution to Investor                    $61,250.00",
+            "",
+            "No action is required on your part.",
+        ]),
+    ])
+    return pdf, expected
+
+
+def golden_statement_granite() -> tuple[bytes, dict]:
+    """Quarterly capital account statement with period and inception-to-date columns."""
+    expected = {
+        "doc_type": "capital_account_statement",
+        "fields": {
+            "fund_name": "Granite Peak Capital Partners III, L.P.",
+            "investor_name": "Alder Family Trust",
+            "account_number": "ACC-1001",
+            "as_of_date": "2026-09-30",
+            "commitment_amount": "1000000.00",
+            "ending_capital_amount": "450000.00",
+            "contributions_to_date": "400000.00",
+            "distributions_to_date": "135000.00",
+            "currency": "USD",
+        },
+        "line_items": [],
+    }
+    pdf = make_text_pdf([
+        "\n".join([
+            "Granite Peak Capital Partners III, L.P.",
+            "STATEMENT OF PARTNER'S CAPITAL ACCOUNT",
+            "As of September 30, 2026",
+            "",
+            "Partner: Alder Family Trust",
+            "Investor ID: ACC-1001",
+            "Commitment: $1,000,000.00",
+            "Currency: USD",
+            "",
+            "                                 Quarter        Inception to Date",
+            "Beginning capital balance     $412,300.00             $0.00",
+            "Contributions                  $50,000.00       $400,000.00",
+            "Distributions                  $25,000.00       $135,000.00",
+            "Management fees                 $6,250.00        $48,000.00",
+            "Net realized / unrealized gain $18,950.00       $233,000.00",
+            "Ending capital balance        $450,000.00       $450,000.00",
+            "",
+            "Distributions and management fees reduce the capital balance.",
+            "Unfunded commitment: $600,000.00",
+            "This statement is for informational purposes. Values are unaudited.",
+        ]),
+    ])
+    return pdf, expected
+
+
+GOLDEN_FIXTURES = {
+    "capital_call_granite": golden_capital_call_granite,
+    "capital_call_cedar": golden_capital_call_cedar,
+    "distribution_granite": golden_distribution_granite,
+    "statement_granite": golden_statement_granite,
+}
