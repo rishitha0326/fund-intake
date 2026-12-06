@@ -22,6 +22,7 @@ from classifier import (
     classify_document,
     decide_status,
 )
+from conftest import seed_reference_data
 from database import get_db, init_db
 from extraction_text import PageText, extract_pages
 from fakes import FakeClassifierClient, text_only_response, tool_use_response
@@ -42,6 +43,7 @@ from models import Alert, Document, Transaction
 def env(tmp_path, storage_tmp):
     engine = create_engine(f"sqlite:///{tmp_path / 'cls.db'}", connect_args={"check_same_thread": False})
     init_db(bind=engine)
+    seed_reference_data(engine)  # so the golden fund and investor match (Part 7)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
     def _get_db():

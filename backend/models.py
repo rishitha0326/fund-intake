@@ -92,6 +92,7 @@ class Document(Base):
         ),
         Index(None, "holding_id"),
         Index(None, "fund_id"),
+        Index(None, "fund_id", "holding_id"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     sha256: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
@@ -117,6 +118,11 @@ class Document(Base):
     # Validation (Part 6). validation_json is ValidationReport.to_dict() as JSON text.
     validation_json: Mapped[str | None] = mapped_column(Text)
     validated_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
+    # Matching (Part 7). fund_id and holding_id above are set when matched;
+    # match_json is MatchReport.to_dict() as JSON text.
+    round_id: Mapped[int | None] = mapped_column(ForeignKey("rounds.id"))
+    match_json: Mapped[str | None] = mapped_column(Text)
+    matched_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
     created_at = created_at_col()
     updated_at = updated_at_col()
 

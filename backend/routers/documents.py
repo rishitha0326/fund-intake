@@ -11,13 +11,19 @@ import config
 import storage
 from database import get_db
 from models import Alert, Document, DocumentPage
+from pydantic import BaseModel
+
 from services import (
     ExtractNotAllowed,
+    MatchNotAllowed,
+    OverrideInvalid,
     PdfTextError,
     ReclassifyNotAllowed,
     StoredFileMissing,
     ValidateNotAllowed,
     extract_existing_document,
+    match_existing_document,
+    override_match,
     reclassify_document,
     validate_existing_document,
     register_document,
@@ -45,8 +51,7 @@ def _doc_detail(d: Document) -> dict:
         **_classification(d),
         **_extraction(d),
         **_validation(d),
-        "holding_id": d.holding_id,
-        "fund_id": d.fund_id,
+        **_match(d),
         "updated_at": d.updated_at,
     }
 
@@ -73,6 +78,16 @@ def _validation(d: Document) -> dict:
     return {
         "validation": json.loads(d.validation_json) if d.validation_json else None,
         "validated_at": d.validated_at,
+    }
+
+
+def _match(d: Document) -> dict:
+    return {
+        "fund_id": d.fund_id,
+        "holding_id": d.holding_id,
+        "round_id": d.round_id,
+        "match": json.loads(d.match_json) if d.match_json else None,
+        "matched_at": d.matched_at,
     }
 
 
@@ -167,6 +182,42 @@ def get_validation(document_id: int, db: Session = Depends(get_db)):
     if doc.validation_json is None:
         raise HTTPException(404, f"Document {document_id} has not been validated")
     return {"id": doc.id, "status": doc.status, **_validation(doc)}
+
+
+@router.post("/documents/{document_id}/match")
+def match_existing(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    try:
+        match_existing_document(db, doc)
+    except MatchNotAllowed as e:
+        raise HTTPException(409, str(e))
+    return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_match(doc)}
+
+
+@router.get("/documents/{document_id}/match")
+def get_match(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    if doc.match_json is None:
+        raise HTTPException(404, f"Document {document_id} has not been matched")
+    return {"id": doc.id, "status": doc.status, **_match(doc)}
+
+
+class MatchOverride(BaseModel):
+    fund_id: int | None = None
+    investor_id: int | None = None
+    round_id: int | None = None
+
+
+@router.post("/documents/{document_id}/match/override")
+def override_document_match(document_id: int, body: MatchOverride, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    try:
+        override_match(db, doc, fund_id=body.fund_id, investor_id=body.investor_id, round_id=body.round_id)
+    except MatchNotAllowed as e:
+        raise HTTPException(409, str(e))
+    except OverrideInvalid as e:
+        raise HTTPException(422, str(e))
+    return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_match(doc)}
 
 
 @router.get("/documents")

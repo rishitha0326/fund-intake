@@ -37,39 +37,42 @@ HOLDINGS = [
 ]
 
 
+def seed_session(db) -> dict:
+    """Insert the sample funds, investors and holdings into db and commit. Idempotent."""
+    funds = {}
+    for data in FUNDS:
+        fund = db.scalar(select(Fund).where(Fund.name == data["name"]))
+        if fund is None:
+            fund = Fund(**data)
+            db.add(fund)
+        funds[data["name"]] = fund
+
+    investors = {}
+    for data in INVESTORS:
+        inv = db.scalar(select(Investor).where(Investor.name == data["name"]))
+        if inv is None:
+            inv = Investor(**data)
+            db.add(inv)
+        investors[data["name"]] = inv
+
+    db.flush()
+
+    for inv_name, fund_name, amount in HOLDINGS:
+        inv, fund = investors[inv_name], funds[fund_name]
+        exists = db.scalar(
+            select(Holding).where(Holding.investor_id == inv.id, Holding.fund_id == fund.id)
+        )
+        if exists is None:
+            db.add(Holding(investor_id=inv.id, fund_id=fund.id, commitment_amount_cents=to_cents(amount)))
+
+    db.commit()
+    return {m.__tablename__: db.scalar(select(func.count()).select_from(m)) for m in (Fund, Investor, Holding)}
+
+
 def seed():
     init_db()
     with SessionLocal() as db:
-        funds = {}
-        for data in FUNDS:
-            fund = db.scalar(select(Fund).where(Fund.name == data["name"]))
-            if fund is None:
-                fund = Fund(**data)
-                db.add(fund)
-            funds[data["name"]] = fund
-
-        investors = {}
-        for data in INVESTORS:
-            inv = db.scalar(select(Investor).where(Investor.name == data["name"]))
-            if inv is None:
-                inv = Investor(**data)
-                db.add(inv)
-            investors[data["name"]] = inv
-
-        db.flush()
-
-        for inv_name, fund_name, amount in HOLDINGS:
-            inv, fund = investors[inv_name], funds[fund_name]
-            exists = db.scalar(
-                select(Holding).where(Holding.investor_id == inv.id, Holding.fund_id == fund.id)
-            )
-            if exists is None:
-                db.add(Holding(investor_id=inv.id, fund_id=fund.id, commitment_amount_cents=to_cents(amount)))
-
-        db.commit()
-
-        counts = {m.__tablename__: db.scalar(select(func.count()).select_from(m)) for m in (Fund, Investor, Holding)}
-    return counts
+        return seed_session(db)
 
 
 if __name__ == "__main__":

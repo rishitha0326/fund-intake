@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 import services
+from conftest import seed_reference_data
 from database import get_db, init_db
 from fixtures import make_capital_call_like_pdf, make_image_only_pdf, make_text_pdf
 from main import app
@@ -17,6 +18,7 @@ THREE_PAGES = ["Page one has plenty of text.", "Page two has plenty of text.", "
 def env(tmp_path, storage_tmp):
     engine = create_engine(f"sqlite:///{tmp_path / 'api.db'}", connect_args={"check_same_thread": False})
     init_db(bind=engine)
+    seed_reference_data(engine)  # so the golden fund and investor match (Part 7)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
     def _get_db():

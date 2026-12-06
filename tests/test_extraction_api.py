@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 import storage
+from conftest import seed_reference_data
 from database import get_db, init_db
 from extractor import EXTRACTION_PROMPT_VERSION
 from fakes import FakeClassifierClient, FakeExtractionClient
@@ -21,6 +22,7 @@ from models import Alert, Document, Transaction
 def env(tmp_path, storage_tmp):
     engine = create_engine(f"sqlite:///{tmp_path / 'ext.db'}", connect_args={"check_same_thread": False})
     init_db(bind=engine)
+    seed_reference_data(engine)  # so the golden fund and investor match (Part 7)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
     def _db():

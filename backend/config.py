@@ -50,3 +50,11 @@ def _optional_date(name: str):
 
 # When set, validation uses this as "today" (future_date checks); otherwise the real date.
 TODAY_OVERRIDE = _optional_date("TODAY_OVERRIDE")
+
+# ---- Matching (Part 7) ----------------------------------------------------------
+# rapidfuzz scores (0-100). A fuzzy match needs the threshold AND a lead of at
+# least MATCH_TIE_MARGIN points over the runner-up; otherwise it is ambiguous.
+# Ambiguous matches never auto-resolve.
+FUND_FUZZY_THRESHOLD = float(os.getenv("FUND_FUZZY_THRESHOLD", "92"))
+INVESTOR_FUZZY_THRESHOLD = float(os.getenv("INVESTOR_FUZZY_THRESHOLD", "90"))
+MATCH_TIE_MARGIN = float(os.getenv("MATCH_TIE_MARGIN", "3"))

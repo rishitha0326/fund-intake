@@ -1,4 +1,4 @@
-"""Document intake: validate, de-duplicate by SHA-256, store, record, classify, extract, validate fields."""
+"""Document intake: validate, de-duplicate by SHA-256, store, record, classify, extract, validate fields, match entities."""
 import json
 import logging
 from dataclasses import dataclass
@@ -15,7 +15,8 @@ import llm
 import storage
 from classifier import SUPPORTED_TYPES, ClassificationResult, classify_document, decide_status
 from extraction_text import PageText, extract_pages
-from models import Alert, Document, DocumentPage, Transaction
+from matching.orchestrator import MATCHING_ALERT_TYPES, MatchReport, alert_for, match_document
+from models import Alert, Document, DocumentPage, Fund, Holding, Investor, Round, Transaction
 from parse_extraction import flatten_for_storage, flatten_for_validation
 from uploads import validate_pdf
 from validation import ValidationReport, all_codes, validate_extraction
@@ -289,6 +290,7 @@ def extract_and_record(db: Session, doc: Document, pages: list[PageText], pdf_by
         db.rollback()
         raise
     validate_and_record(db, doc)
+    match_after_validation(db, doc)
     return True
 
 
@@ -386,4 +388,170 @@ def validate_existing_document(db: Session, doc: Document) -> ValidationReport:
         raise ValidateNotAllowed(f"Document {doc.id} has posted transactions and cannot be revalidated.")
     if doc.doc_type is None or doc.extraction_json is None:
         raise ValidateNotAllowed(f"Document {doc.id} has no stored extraction to validate.")
-    return validate_and_record(db, doc)
+    report = validate_and_record(db, doc)
+    # Matching decides the final status (validation alone would set processing
+    # over open matching alerts), so it reruns after every validation.
+    match_after_validation(db, doc)
+    return report
+
+
+# ---- Matching (Part 7) -------------------------------------------------------
+
+class MatchNotAllowed(Exception):
+    """The document's state does not allow (re-)matching or an override."""
+
+
+class OverrideInvalid(Exception):
+    """An override names an id that does not exist or does not fit the document."""
+
+
+def _blocked_before_matching(db: Session, doc: Document) -> bool:
+    """An open classification or extraction alert, or a validation error, keeps
+    the document in needs_review whatever matching finds."""
+    if _open_alerts(db, doc, CLASSIFICATION_ALERT_TYPES + EXTRACTION_ALERT_TYPES):
+        return True
+    report = json.loads(doc.validation_json) if doc.validation_json else None
+    return bool(report and report.get("has_errors"))
+
+
+def _matching_alert_message(doc: Document, step: str, result) -> str:
+    extracted = f"extracted {step} {result.query!r}" if result.query else f"no {step} value was extracted"
+    parts = [f"{doc.filename}: {extracted}."]
+    if result.note:
+        parts.append(result.note)
+    if result.candidates:
+        parts.append("Candidates: " + "; ".join(
+            f"{c.label} (id {c.id}, score {c.score * 100:.0f})" for c in result.candidates) + ".")
+    return " ".join(parts)
+
+
+def _resolve_matching_alerts(db: Session, doc: Document, now: datetime) -> None:
+    for alert in _open_alerts(db, doc, MATCHING_ALERT_TYPES):
+        alert.resolved_at = now
+
+
+def match_and_record(db: Session, doc: Document) -> MatchReport:
+    """Run match_document and store the report, document ids, one alert per
+    unresolved step and the status in one transaction (a created round too).
+
+    Open matching alerts from an earlier run are resolved first, so a rerun
+    never duplicates them. Status: processing when everything matched and
+    nothing upstream blocks; needs_review otherwise.
+    """
+    extraction = flatten_for_validation(json.loads(doc.extraction_json))
+    try:
+        report = match_document(doc, extraction, db)
+        now = report.matched_at
+        _resolve_matching_alerts(db, doc, now)
+        doc.fund_id = report.entity_id("fund")
+        doc.holding_id = report.entity_id("holding")
+        doc.round_id = report.entity_id("round")
+        doc.match_json = json.dumps(report.to_dict())
+        doc.matched_at = now
+        for step, result in report.unresolved:
+            alert_type, severity = alert_for(step, result)
+            db.add(Alert(type=alert_type, severity=severity, document_id=doc.id,
+                         message=_matching_alert_message(doc, step, result)))
+        doc.status = "processing" if report.fully_matched and not _blocked_before_matching(db, doc) \
+            else "needs_review"
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return report
+
+
+def match_after_validation(db: Session, doc: Document) -> MatchReport | None:
+    """Pipeline hook: match when the document is not rejected and has an extraction."""
+    if doc.status == "rejected" or doc.doc_type is None or doc.extraction_json is None:
+        return None
+    return match_and_record(db, doc)
+
+
+def _check_can_match(db: Session, doc: Document, action: str) -> None:
+    if _has_posted_transactions(db, doc):
+        raise MatchNotAllowed(f"Document {doc.id} has posted transactions and cannot be {action}.")
+    if doc.status == "rejected" or doc.doc_type is None or doc.extraction_json is None:
+        raise MatchNotAllowed(
+            f"Document {doc.id} has status {doc.status!r} and no usable extraction; it cannot be {action}.")
+
+
+def match_existing_document(db: Session, doc: Document) -> MatchReport:
+    """POST /documents/{id}/match."""
+    _check_can_match(db, doc, "re-matched")
+    return match_and_record(db, doc)
+
+
+def _investor_of(db: Session, doc: Document) -> int | None:
+    if doc.holding_id is not None:
+        holding = db.get(Holding, doc.holding_id)
+        if holding is not None:
+            return holding.investor_id
+    if doc.match_json:
+        return json.loads(doc.match_json).get("investor_id")
+    return None
+
+
+def override_match(db: Session, doc: Document, fund_id: int | None = None,
+                   investor_id: int | None = None, round_id: int | None = None) -> dict:
+    """POST /documents/{id}/match/override: a reviewer's explicit choice.
+
+    Ids not given keep the current match. The holding is looked up from the
+    resulting fund and investor. Open matching alerts are resolved; if the
+    holding still does not resolve, one holding_not_found alert says so and
+    the document stays in needs_review.
+    """
+    _check_can_match(db, doc, "overridden")
+    fund_id = fund_id if fund_id is not None else doc.fund_id
+    investor_id = investor_id if investor_id is not None else _investor_of(db, doc)
+    round_id = round_id if round_id is not None else doc.round_id
+
+    if fund_id is not None and db.get(Fund, fund_id) is None:
+        raise OverrideInvalid(f"Fund {fund_id} does not exist.")
+    if investor_id is not None and db.get(Investor, investor_id) is None:
+        raise OverrideInvalid(f"Investor {investor_id} does not exist.")
+    if round_id is not None:
+        rnd = db.get(Round, round_id)
+        if rnd is None:
+            raise OverrideInvalid(f"Round {round_id} does not exist.")
+        if rnd.fund_id != fund_id or rnd.round_type != doc.doc_type:
+            raise OverrideInvalid(
+                f"Round {round_id} is a {rnd.round_type} round of fund {rnd.fund_id}; "
+                f"this document is a {doc.doc_type} for fund {fund_id}.")
+
+    holding = None
+    if fund_id is not None and investor_id is not None:
+        holding = db.scalar(select(Holding).where(Holding.investor_id == investor_id, Holding.fund_id == fund_id))
+    now = datetime.now(timezone.utc)
+    previous = json.loads(doc.match_json) if doc.match_json else None
+    record = {
+        "method": "manual",
+        "doc_type": doc.doc_type,
+        "fully_matched": holding is not None,
+        "round_created": False,
+        "fund_id": fund_id,
+        "investor_id": investor_id,
+        "holding_id": holding.id if holding else None,
+        "round_id": round_id,
+        "matched_at": now.isoformat(),
+        # The automatic report this override replaced, kept for the audit trail.
+        "previous": previous if not previous or previous.get("method") != "manual" else previous.get("previous"),
+    }
+    try:
+        _resolve_matching_alerts(db, doc, now)
+        doc.fund_id = fund_id
+        doc.holding_id = record["holding_id"]
+        doc.round_id = round_id
+        doc.match_json = json.dumps(record)
+        doc.matched_at = now
+        if holding is None:
+            db.add(Alert(type="holding_not_found", severity="warning", document_id=doc.id,
+                         message=(f"{doc.filename}: manual match to fund {fund_id} and investor {investor_id} "
+                                  "has no holding.")))
+        doc.status = "processing" if holding is not None and not _blocked_before_matching(db, doc) \
+            else "needs_review"
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return record

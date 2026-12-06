@@ -104,3 +104,15 @@ def fake_extraction(request, monkeypatch):
     holder.use_real = lambda: monkeypatch.setattr(extractor, "get_extraction_client", real)
     monkeypatch.setattr(extractor, "get_extraction_client", lambda *a, **k: holder.client)
     yield holder
+
+
+def seed_reference_data(engine):
+    """The Part 0 sample funds, investors and holdings (seed.py). The Granite
+    golden fixtures name Granite Peak III and Alder Family Trust (ACC-1001), so
+    uploads into a seeded database match fully (Part 7)."""
+    from sqlalchemy.orm import Session
+
+    from seed import seed_session
+
+    with Session(engine) as db:
+        seed_session(db)

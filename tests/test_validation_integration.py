@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 import config
+from conftest import seed_reference_data
 from database import get_db, init_db
 from fakes import FakeExtractionClient, extraction_input, validation_clean_expected
 from fixtures import make_capital_call_fixture
@@ -22,6 +23,7 @@ def env(tmp_path, storage_tmp, monkeypatch):
     monkeypatch.setattr(config, "TODAY_OVERRIDE", date(2026, 12, 6))
     engine = create_engine(f"sqlite:///{tmp_path / 'val.db'}", connect_args={"check_same_thread": False})
     init_db(bind=engine)
+    seed_reference_data(engine)  # so the golden fund and investor match (Part 7)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
     def _db():
