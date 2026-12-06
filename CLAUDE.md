@@ -160,6 +160,15 @@ Every row is `draft`, gets the document's holding_id (null when unmatched; alert
 - Colors are CSS variables with a dark set (`prefers-color-scheme`); status color always comes with an icon and words.
 - E2E (`tests/e2e/`, pytest-playwright): `conftest.py` builds the frontend into a temp dir with `VITE_API_URL=http://127.0.0.1:8001`, serves it with `vite preview` on 5174, starts `serve_backend.py` on 8001 with a temp DB and storage (migrations + seed), and stops both at the end. No live model calls: classification uses `tests/fakes_llm.FakeLLM`, extraction replays `tests/cassettes`. Tests share one database in file order; `test_8` (empty state) is defined first. Every clicked or read element has a `data-testid`. A plain `pytest ../tests -q` skips `tests/e2e` (`pytest_ignore_collect` in tests/conftest.py).
 
+## Retrieval (Part 12)
+- Full description, decisions and weak spots: [docs/retrieval.md](docs/retrieval.md).
+- Keyword search only: SQLite FTS5 with BM25. Embeddings are deferred (no new API key, deterministic tests); add them if the Part 13 chat eval shows keyword search missing paraphrased questions.
+- `chunks` (migration c7d2e9a1b4f3) plus the external-content FTS5 table `chunks_fts` (text, header; unicode61 remove_diacritics 2) and sync triggers, created by raw SQL; `migrations/env.py` makes autogenerate ignore `chunks_fts*`. `chunks.header` exists because external-content FTS reads every indexed column from the content table.
+- `retrieval/chunking.py` (`chunk_page`, `build_header`: fund and investor only from the match, missing parts omitted), `retrieval/indexing.py` (`index_document` replaces a document's chunks in one transaction), `retrieval/search.py` (`search_chunks`, `sanitize_query`).
+- Pipeline step `index` runs after `match`, before `create_drafts`; `pipeline.finalize` reindexes too; a run that stops early still indexes (rejected documents never; search skips them).
+- `GET /search` (422 for bad dates or doc_type, limit capped at 25), `GET /documents/{id}/chunks`, `POST /documents/{id}/index` (any status). Rebuild everything: `cd backend && python scripts/reindex_all.py`. Check: `sqlite3 backend/app.db "INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check');"`
+- Tests: `tests/test_chunking.py`, `tests/test_search.py`, `tests/test_search_api.py`, `tests/test_search_perf.py` (skip with `SKIP_PERF_TESTS=1` on a slow machine).
+
 ## Running the app
 Unset any `ANTHROPIC_API_KEY` in your shell first (it overrides backend/.env).
 - Backend: `cd backend && uvicorn main:app --reload` (port 8000; applies migrations on startup)

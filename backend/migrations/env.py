@@ -22,9 +22,16 @@ def _url() -> str:
     return config.get_main_option("sqlalchemy.url") or DATABASE_URL
 
 
+def _include_name(name, type_, parent_names):
+    """chunks_fts and its shadow tables (Part 12) are FTS5 objects created with
+    raw SQL in the migration; they have no model, so autogenerate must skip them."""
+    return not (type_ == "table" and name and name.startswith("chunks_fts"))
+
+
 def _configure(**kwargs):
     context.configure(
         target_metadata=target_metadata,
+        include_name=_include_name,
         render_as_batch=True,  # SQLite cannot ALTER most things; batch mode rebuilds tables.
         compare_type=True,
         **kwargs,

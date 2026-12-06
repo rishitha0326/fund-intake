@@ -12,6 +12,7 @@ export const STEP_LABELS = {
   extract_fields: 'Extracting fields',
   validate: 'Validating',
   match: 'Matching',
+  index: 'Indexing',
   create_drafts: 'Creating drafts',
   finish: 'Done',
 }

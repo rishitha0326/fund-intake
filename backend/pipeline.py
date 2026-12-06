@@ -3,7 +3,10 @@
 run_pipeline(document_id) chains the Part 3-7 steps and creates draft
 transactions and statements:
 
-    extract_text -> classify -> extract_fields -> validate -> match -> create_drafts -> finish
+    extract_text -> classify -> extract_fields -> validate -> match -> index -> create_drafts -> finish
+
+index (Part 12) rebuilds the document's search chunks after match, so each
+chunk's header carries the matched fund and investor names.
 
 Each step writes documents.pipeline_step (committed) before it starts, so no
 transaction is open while a model is called; each step then writes its results
@@ -34,11 +37,12 @@ from extraction_text import PageText, extract_pages
 from llm_cassette import _API_KEY_RE
 from models import Alert, Document, DocumentPage, Statement, Transaction
 from parse_extraction import flatten_for_validation
+from retrieval.indexing import index_document
 import services
 
 log = logging.getLogger(__name__)
 
-STEPS = ("extract_text", "classify", "extract_fields", "validate", "match", "create_drafts", "finish")
+STEPS = ("extract_text", "classify", "extract_fields", "validate", "match", "index", "create_drafts", "finish")
 PIPELINE_ALERT_TYPES = ("pipeline_error", "draft_not_created")
 MAX_ERROR_CHARS = 500
 
@@ -154,6 +158,11 @@ def step_match(db: Session, doc: Document) -> None:
         services.match_and_record(db, doc)
 
 
+def step_index(db: Session, doc: Document) -> None:
+    """Replace the document's chunks (Part 12), in their own transaction."""
+    index_document(doc.id, db)
+
+
 def _delete_drafts(db: Session, doc: Document) -> None:
     """Remove this document's draft rows (posted rows are never touched). No commit."""
     draft_ids = select(Transaction.id).where(Transaction.document_id == doc.id, Transaction.status == "draft")
@@ -198,6 +207,7 @@ STEP_FUNCTIONS = {
     "extract_fields": step_extract_fields,
     "validate": step_validate,
     "match": step_match,
+    "index": step_index,
     "create_drafts": step_create_drafts,
     "finish": step_finish,
 }
@@ -221,6 +231,20 @@ def _record_stop(db: Session, doc: Document, reason: str) -> None:
     doc.pipeline_stop_reason = reason
     doc.pipeline_finished_at = now
     db.commit()
+    _index_after_stop(db, doc)
+
+
+def _index_after_stop(db: Session, doc: Document) -> None:
+    """A run that stopped early (classification or extraction needs review) still
+    indexes the page text, so the document can be found and quoted; the header
+    holds whatever matched (often only the type). Rejected documents are not
+    indexed (search skips them anyway). Best effort: never hides the stop."""
+    if doc.status == "rejected":
+        return
+    try:
+        index_document(doc.id, db)
+    except Exception as error:
+        log.warning("index after stop failed for document %s: %s", doc.id, type(error).__name__)
 
 
 def _record_error(db: Session, document_id: int, error: BaseException) -> None:
@@ -281,15 +305,15 @@ def run_pipeline(document_id: int, session_factory: Callable[[], Session] | None
 
 def finalize(db: Session, doc: Document) -> None:
     """After a manual step (POST classify/extract/validate/match/override): apply
-    the pipeline's stop checks, then refresh drafts and finish as the pipeline would,
-    so drafts follow the latest match and the document never stays in processing."""
+    the pipeline's stop checks, then reindex, refresh drafts and finish as the pipeline
+    would, so chunk headers and drafts follow the latest match and the document never stays in processing."""
     try:
         _check_classification(db, doc)
         _check_extraction(db, doc)
     except Stop as stop:
         _record_stop(db, doc, str(stop))
         return
-    _run_steps(db, doc, ("create_drafts", "finish"))
+    _run_steps(db, doc, ("index", "create_drafts", "finish"))
 
 
 def check_can_reprocess(db: Session, doc: Document) -> None:

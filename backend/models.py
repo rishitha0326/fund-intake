@@ -237,3 +237,28 @@ class Alert(Base):
     resolved_at = mapped_column(DateTime(timezone=True), nullable=True)
     # Part 11: the reviewer who resolved it (X-Reviewer).
     resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class Chunk(Base):
+    """A searchable piece of one page's text (Part 12). text is exactly
+    document_pages.text[char_start:char_end]; header is the document's metadata
+    line (fund, investor, type, date), repeated on each chunk so the external
+    content FTS5 table chunks_fts (created in the migration with raw SQL, kept in
+    sync by triggers) can read both of its columns from this table."""
+
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("document_id", "page_number", "chunk_index"),
+        CheckConstraint("page_number >= 1", name="page_number"),
+        CheckConstraint("chunk_index >= 0", name="chunk_index"),
+        Index(None, "document_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), nullable=False)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)  # 1-based
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)  # 0-based within the page
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    header: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    char_start: Mapped[int | None] = mapped_column(Integer)
+    char_end: Mapped[int | None] = mapped_column(Integer)
+    created_at = created_at_col()

@@ -13,7 +13,9 @@ ALEMBIC = [sys.executable, "-m", "alembic"]
 EXPECTED_TABLES = {
     "funds", "investors", "holdings", "rounds",
     "documents", "document_pages", "transactions", "transaction_edits", "statements", "alerts",
+    "chunks", "chunks_fts",  # Part 12; the FTS5 shadow tables chunks_fts_* are left out below
 }
+FTS_SHADOW = {"chunks_fts_data", "chunks_fts_idx", "chunks_fts_docsize", "chunks_fts_config"}
 
 
 @pytest.fixture
@@ -31,7 +33,10 @@ def run(cmd, db_path):
 def tables(db_path):
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-    return {r[0] for r in rows} - {"alembic_version", "sqlite_sequence"}
+    names = {r[0] for r in rows} - {"alembic_version", "sqlite_sequence"}
+    if "chunks_fts" in names:
+        assert FTS_SHADOW <= names
+    return names - FTS_SHADOW
 
 
 def counts(db_path):
@@ -127,3 +132,38 @@ def test_pipeline_migration_rebuilds_statements_and_keeps_rows(db_path):
     run(ALEMBIC + ["downgrade", "67ffd29b61ff"], db_path)
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT holding_id, ending_capital_cents FROM statements").fetchall() == [(1, 500)]
+
+
+def test_retrieval_migration_creates_fts_and_triggers_and_reverts(db_path):
+    """Part 12: chunks plus the external-content FTS5 table and its sync triggers.
+    Applies on a database with documents, keeps them on downgrade, and leaves no
+    chunks_* object behind."""
+    run(ALEMBIC + ["upgrade", "f1a2b3c4d5e6"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO documents (id, sha256, filename, status) VALUES (1, ?, 'a.pdf', 'uploaded')",
+                     ("a" * 64,))
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        triggers = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+        assert {"chunks_ai", "chunks_ad", "chunks_au"} <= triggers
+        conn.execute("INSERT INTO chunks (document_id, page_number, chunk_index, text, header) "
+                     "VALUES (1, 1, 0, 'Wire Instructions café', 'Fund: Granite')")
+        match = "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?"
+        assert conn.execute(match, ("cafe",)).fetchall() == [(1,)]  # remove_diacritics 2
+        assert conn.execute(match, ("granite",)).fetchall() == [(1,)]  # header column
+        conn.execute("UPDATE chunks SET text = 'Distribution notice' WHERE id = 1")
+        assert conn.execute(match, ("wire",)).fetchall() == []
+        assert conn.execute(match, ("distribution",)).fetchall() == [(1,)]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+        with pytest.raises(sqlite3.IntegrityError):  # unique (document_id, page_number, chunk_index)
+            conn.execute("INSERT INTO chunks (document_id, page_number, chunk_index, text) VALUES (1, 1, 0, 'x')")
+        with pytest.raises(sqlite3.IntegrityError):  # documents FK
+            conn.execute("INSERT INTO chunks (document_id, page_number, chunk_index, text) VALUES (9, 1, 0, 'x')")
+        conn.execute("DELETE FROM chunks")
+        assert conn.execute(match, ("distribution",)).fetchall() == []
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+    run(ALEMBIC + ["downgrade", "f1a2b3c4d5e6"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'chunks%'").fetchone()[0] == 0
+        assert conn.execute("SELECT filename FROM documents").fetchall() == [("a.pdf",)]
