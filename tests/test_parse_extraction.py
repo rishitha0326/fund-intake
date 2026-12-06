@@ -27,7 +27,9 @@ def test_flatten_capital_call():
 
 def test_negative_amount_kept_negative():
     _, expected = GOLDEN_FIXTURES["distribution_granite"]()
-    flat = flatten_for_storage(DistributionExtraction.model_validate(extraction_input(expected)))
+    data = extraction_input(expected)
+    data["line_items"][2]["amount"]["value"] = "-1250.00"  # validation reports it; parsing keeps the sign
+    flat = flatten_for_storage(DistributionExtraction.model_validate(data))
     assert flat["line_items"][2]["amount_cents"] == -125000
 
 

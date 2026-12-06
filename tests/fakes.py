@@ -86,33 +86,16 @@ def _doc_type_of_request(params) -> str:
 
 
 def validation_clean_expected(doc_type: str) -> dict:
-    """The golden values for doc_type, adjusted so they pass every Part 6 rule.
-
-    Two goldens disagree with Part 6 rules (see docs/validation_rules.md):
-    capital_call_granite's total includes the fee (call_total_mismatch), and
-    distribution_granite stores the fee as -1250.00 (negative_amount,
-    net_mismatch). The golden files are never edited; this copy is what the
-    upload fake returns by default so tests about other parts end in a clean
-    "processing" state.
-    """
-    import copy
-
+    """The golden values for doc_type. Every golden passes the Part 6 rules
+    (scripts/validate_goldens.py), so uploads through the fake end in "processing"."""
     from fixtures import GOLDEN_FIXTURES
     _, expected = GOLDEN_FIXTURES[FakeExtractionClient.GOLDEN_BY_TYPE[doc_type]]()
-    expected = copy.deepcopy(expected)
-    if doc_type == "capital_call":
-        expected["fields"]["total_called_amount"] = "100000.00"  # the capital_call line only
-    elif doc_type == "distribution":
-        for item in expected["line_items"]:
-            if item["item_type"] == "fee":
-                item["amount"] = item["amount"].lstrip("-")  # fees are positive
     return expected
 
 
 class FakeExtractionClient:
     """Stands in for the cassette client in upload tests. Returns a valid
-    extraction for whatever type is requested (the golden values adjusted to
-    pass validation, see validation_clean_expected), or raises."""
+    extraction for whatever type is requested (the golden values), or raises."""
 
     GOLDEN_BY_TYPE = {
         "capital_call": "capital_call_granite",

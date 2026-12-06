@@ -37,7 +37,7 @@ def test_valid_response_returns_model_and_prompt_version(golden):
     client = SequenceClient(extraction_response(extraction_input(golden), response_id="msg_ok"))
     result = extract_document("capital_call", PAGES, b"%PDF", client)
     assert result.model == config.EXTRACTION_MODEL == "claude-sonnet-5-5"
-    assert result.prompt_version == EXTRACTION_PROMPT_VERSION == "2026-12-06.1"
+    assert result.prompt_version == EXTRACTION_PROMPT_VERSION == "2026-12-06.2"
     assert result.response_id == "msg_ok"
     assert result.extraction.total_called_amount.value == "106250.00"
     assert len(client.calls) == 1

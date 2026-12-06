@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 # Bump whenever SYSTEM_PROMPT, the tool, the request shape or a schema changes.
 # Cassettes are stored per version, so a bump means re-recording them.
-EXTRACTION_PROMPT_VERSION = "2026-12-06.1"
+EXTRACTION_PROMPT_VERSION = "2026-12-06.2"
 TOOL_NAME = "record_extraction"
 MAX_TOKENS = 16000
 MAX_ERROR_CHARS = 4000
@@ -49,7 +49,9 @@ even when it could be derived from other numbers on the page.
 - If a value is not present, return null for it with confidence 0, and null page and quote.
 - Copy amounts exactly as written, without commas or currency symbols, as a plain decimal string \
 with at most 2 decimal places. For example "$12,500.00" becomes "12500.00" and "$6,250" becomes "6250". \
-An amount shown in parentheses or with a minus sign is negative: "($1,250.00)" becomes "-1250.00".
+Fees and return of capital are always recorded as positive amounts, even when shown in parentheses or \
+with a minus sign as a deduction: a fee shown as "($1,250.00)" becomes "1250.00". Any other amount shown in \
+parentheses or with a minus sign is negative: "($1,250.00)" becomes "-1250.00".
 - Write dates as YYYY-MM-DD. For example "December 1, 2026" becomes "2026-12-01".
 - Report the page number (1-based) and a short exact quote, at most 200 characters, for every value.
 - Investor and fund names must match the document exactly, including punctuation and suffixes such as \

@@ -96,6 +96,18 @@ def test_6_future_notice_date_but_today_is_allowed():
     assert by_code(run("capital_call", ext), "future_date") == []
 
 
+def test_future_due_and_payment_dates_are_allowed():
+    ext = set_field(clean("capital_call"), "due_date", date(2027, 1, 15))
+    assert run("capital_call", ext).findings == []
+    ext = set_field(clean("distribution"), "payment_date", date(2027, 1, 15))
+    assert run("distribution", ext).findings == []
+
+
+def test_future_statement_date_is_an_error():
+    ext = set_field(clean("capital_account_statement"), "as_of_date", date(2026, 12, 31))
+    assert codes(run("capital_account_statement", ext)) == ["future_date"]
+
+
 def test_today_override_from_config_is_used_when_no_today_is_passed():
     from types import SimpleNamespace
 

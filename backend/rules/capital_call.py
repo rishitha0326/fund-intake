@@ -29,11 +29,16 @@ def run(extraction: dict, config: RuleConfig) -> list[Finding]:
                            "could not be checked against them."))
     else:
         call_sum = sum_cents(calls)
-        # Fees and "other" items are deliberately excluded from this sum.
-        if total is not None and call_sum is not None and total != call_sum:
-            out.append(Finding("call_total_mismatch", E, "total_called_amount",
-                               f"total_called_amount {fmt(total)} does not equal the sum of capital_call "
-                               f"line items ({fmt(call_sum)}); fees and other items are excluded."))
+        fee_sum = sum_cents(line_items(extraction, "fee"))
+        # Notices state either the called amount or the total due (calls plus fees).
+        # "other" items are never part of either total.
+        if total is not None and call_sum is not None:
+            accepted = {call_sum} | ({call_sum + fee_sum} if fee_sum else set())
+            if total not in accepted:
+                with_fees = f" or {fmt(call_sum + fee_sum)} with fees" if fee_sum else ""
+                out.append(Finding("call_total_mismatch", E, "total_called_amount",
+                                   f"total_called_amount {fmt(total)} does not equal the sum of capital_call "
+                                   f"line items ({fmt(call_sum)}){with_fees}."))
 
     commitment = cents(extraction, "commitment_amount")
     if total is not None and commitment is not None and total > commitment:

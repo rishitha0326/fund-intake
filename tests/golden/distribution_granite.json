@@ -26,7 +26,7 @@
     {
       "item_type": "fee",
       "description": "Management Fee Offset",
-      "amount": "-1250.00"
+      "amount": "1250.00"
     }
   ]
 }

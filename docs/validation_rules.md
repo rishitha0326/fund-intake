@@ -11,11 +11,11 @@ Keep this table in sync with the `CODES` dicts in `backend/rules/*.py`. `tests/t
 | `invalid_currency` | error | all | currency is not three uppercase letters. |
 | `negative_amount` | error | all | A money field or line item amount is below zero; fees and return of capital are stored as positive numbers. |
 | `amount_precision` | error | all | A money value is not a whole number of cents (more than 2 decimal places, or not a number). |
-| `future_date` | error | all | A date is after `TODAY_OVERRIDE` or today's date; a date equal to today passes. |
+| `future_date` | error | all | notice_date or as_of_date is after `TODAY_OVERRIDE` or today's date (today passes); due and payment dates may be in the future. |
 | `unparseable_date` | error | all | A date is not an ISO `YYYY-MM-DD` string or date. |
 | `page_out_of_range` | warning | all | A field's or line item's cited page is not between 1 and the document's page count. |
 | `due_before_notice` | error | capital_call | due_date is before notice_date. |
-| `call_total_mismatch` | error | capital_call | total_called_amount does not equal the sum of `capital_call` line items; fee and other items are excluded. |
+| `call_total_mismatch` | error | capital_call | total_called_amount equals neither the sum of `capital_call` line items nor that sum plus the fee line items (notices may state either); other items never count. |
 | `no_call_line_items` | warning | capital_call | There are no `capital_call` line items, so `call_total_mismatch` is skipped. |
 | `commitment_exceeded` | warning | capital_call | total_called_amount is greater than commitment_amount. |
 | `zero_call` | warning | capital_call | total_called_amount is zero. |
@@ -33,10 +33,11 @@ Keep this table in sync with the `CODES` dicts in `backend/rules/*.py`. `tests/t
 - A rerun (`POST /documents/{id}/validate`) resolves the document's open alerts whose type is a validation code before writing new ones.
 - An open classification or extraction alert keeps the document in `needs_review` even when validation is clean.
 
-## Known disagreements with the golden fixtures
+## Golden fixtures
 
-The golden files are never edited to hide these. Results from `cd backend && python scripts/validate_goldens.py` (replayed cassettes, today 2026-12-06):
+`cd backend && python scripts/validate_goldens.py` (replayed cassettes, prompt 2026-12-06.2, today 2026-12-06): all four goldens have 0 errors and 0 warnings. Never edit a golden file to make it pass; fix the rule, the fixture or the prompt, and say which.
 
-- `capital_call_granite`, `capital_call_cedar`: the notices state a total due that includes the management fee (106,250 = 100,000 + 6,250; 48,500 = 45,000 + 3,500), and the Part 5 schema records that as total_called_amount. `call_total_mismatch` sums only `capital_call` lines, so both fail. The rule, not the fixture, is the problem for real notices: see the Part 6 report.
-- `capital_call_cedar`: notice_date 2027-01-15 and due_date 2027-02-05 are after today, so `future_date` fires until those dates pass. The fixture is future-dated.
-- `distribution_granite`: the fee line ("Management Fee Offset") is extracted as -1,250.00, which `negative_amount` rejects and which makes `net_mismatch` compute 62,500 - (-1,250). The extraction sign convention, not the rule, is wrong here.
+History: the first Part 6 run found three disagreements, each fixed at its cause.
+- `call_total_mismatch` counted only `capital_call` lines, but notices state a total due that includes fees (granite 106,250, cedar 48,500). The rule now accepts either total.
+- `future_date` checked due dates, which are normally in the future. It now checks notice_date and as_of_date only. The Cedar fixture was also future-dated; its dates moved to 20 November / 11 December 2026.
+- The extraction prompt recorded a fee shown as "($1,250.00)" as -1250.00, against the positive-amounts rule. The prompt now says fees and return of capital are positive (version 2026-12-06.2), and the distribution golden expects 1250.00.

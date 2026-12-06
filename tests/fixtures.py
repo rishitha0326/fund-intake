@@ -273,8 +273,8 @@ def golden_capital_call_cedar() -> tuple[bytes, dict]:
             "fund_name": "Cedar Ridge Infrastructure Fund II LP",
             "investor_name": "Birch Street Holdings, LLC",
             "account_number": "CRI-2207-B",
-            "notice_date": "2027-01-15",
-            "due_date": "2027-02-05",
+            "notice_date": "2026-11-20",
+            "due_date": "2026-12-11",
             "round_number": 7,
             "commitment_amount": "750000.00",
             "total_called_amount": "48500.00",
@@ -294,7 +294,7 @@ def golden_capital_call_cedar() -> tuple[bytes, dict]:
 
     left = [("Investor", "Birch Street Holdings, LLC"), ("Investor Account", "CRI-2207-B"),
             ("Total Commitment", "USD 750,000")]
-    right = [("Call Number", "7"), ("Date of Notice", "15 January 2027"), ("Payment Due", "5 February 2027")]
+    right = [("Call Number", "7"), ("Date of Notice", "20 November 2026"), ("Payment Due", "11 December 2026")]
     y = HEIGHT - 120
     for (l_label, l_val), (r_label, r_val) in zip(left, right):
         c.setFont("Helvetica-Bold", 9)
@@ -354,7 +354,7 @@ def golden_distribution_granite() -> tuple[bytes, dict]:
         "line_items": [
             {"item_type": "return_of_capital", "description": "Return of Capital", "amount": "40000.00"},
             {"item_type": "distribution", "description": "Realized Gain", "amount": "22500.00"},
-            {"item_type": "fee", "description": "Management Fee Offset", "amount": "-1250.00"},
+            {"item_type": "fee", "description": "Management Fee Offset", "amount": "1250.00"},
         ],
     }
     pdf = make_text_pdf([

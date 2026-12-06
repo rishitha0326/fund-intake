@@ -65,7 +65,7 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 - claude-sonnet-5-5 returns 400 for a forced `tool_choice` (`tool` or `any`). The request uses `tool_choice: auto` plus `strict: true` on the tool, and the system prompt requires the call. A response without the call counts as invalid.
 - Input: every page's text labeled `--- Page N ---`, never truncated; if no page has text, the PDF goes as a base64 document block.
 - Invalid output (Pydantic) is retried once with the error appended; a second failure raises `ExtractionError`. Refusals raise without a retry.
-- `EXTRACTION_PROMPT_VERSION` (now `2026-12-06.1`): bump it whenever the prompt, tool, request shape or a schema changes, then re-record cassettes.
+- `EXTRACTION_PROMPT_VERSION` (now `2026-12-06.2`; fees and return of capital are always positive): bump it whenever the prompt, tool, request shape or a schema changes, then re-record cassettes.
 - Money stays a string in model output (`"12500.00"`, at most 2 decimals). `parse_extraction.flatten_for_storage` converts to `*_cents` with money.to_cents and raises `ValueError` naming the field. No totals are checked yet (Part 6).
 - Cassettes (`llm_cassette.CassetteClient`): `tests/cassettes/<prompt_version>/<sha256 of canonical request JSON>.json`, request and response only. `replay` (default) never calls the API and raises `CassetteMissing` with the expected path; `record` needs `RECORD_CASSETTES=1`.
 - Record: `cd backend && RECORD_CASSETTES=1 python scripts/record_cassettes.py` (real API, prints tokens and cost). Replay eval: `cd backend && pytest ../tests/test_eval_replay.py -q -s`. Thresholds: 100% money and dates, at least 90% text. Never edit `tests/golden/*.json` to match the model.
@@ -81,5 +81,5 @@ Advisors upload private fund PDFs. The system extracts, validates, and matches t
 - Config: `FIELD_CONFIDENCE_THRESHOLD` (default 0.85), `TODAY_OVERRIDE` (optional ISO date). An explicit `today` argument wins.
 - After a successful extraction, `services.validate_and_record` stores `validation_json`/`validated_at`, writes one alert per finding (type = code) and sets status in one transaction: any error gives `needs_review`, otherwise `processing` (ready for matching). An open classification or extraction alert keeps `needs_review`.
 - `POST /documents/{id}/validate` reruns on the stored extraction and resolves the open validation alerts it replaces (409 with posted transactions or no extraction). `GET /documents/{id}/validation` returns the report (404 if none).
-- Golden check (replay, no API): `cd backend && python scripts/validate_goldens.py`. Three goldens currently produce errors; see the doc. Never edit golden files to pass it.
-- The upload fake (`tests/fakes.validation_clean_expected`) returns golden values adjusted to pass validation, so tests about other parts end in `processing`.
+- Golden check (replay, no API): `cd backend && python scripts/validate_goldens.py`. All four goldens must have 0 errors. Never edit golden files to pass it.
+- The upload fake returns the golden values, which validate clean, so a normal upload in tests ends in `processing`.

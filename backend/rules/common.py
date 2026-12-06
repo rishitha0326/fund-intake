@@ -24,6 +24,9 @@ CODES = {
 }
 
 ALWAYS_REQUIRED = ("fund_name", "investor_name", "account_number", "currency")
+# Due and payment dates are normally in the future when a notice arrives, so
+# only the document's own date is checked against today.
+FUTURE_DATE_FIELDS = ("notice_date", "as_of_date")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 CURRENCY = re.compile(r"[A-Z]{3}")
 
@@ -185,6 +188,8 @@ def amount_precision(extraction: dict, config: RuleConfig) -> list[Finding]:
 def future_date(extraction: dict, config: RuleConfig) -> list[Finding]:
     out = []
     for name in date_fields(config.doc_type):
+        if name not in FUTURE_DATE_FIELDS:
+            continue
         d = date_of(extraction, name)
         if d is not None and d > config.today:
             out.append(Finding("future_date", E, name,

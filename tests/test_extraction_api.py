@@ -55,7 +55,7 @@ def test_uploaded_document_is_extracted_and_stored(env, fake_extraction):
     assert r.status_code == 201 and r.json()["document_status"] == "processing"
     doc = get_doc(Session, r.json()["id"])
     stored = json.loads(doc.extraction_json)
-    assert stored["total_called_amount"]["value"] == "100000.00"  # fakes.validation_clean_expected
+    assert stored["total_called_amount"]["value"] == "106250.00"
     assert doc.extraction_model == "claude-sonnet-5-5"
     assert doc.extraction_prompt_version == EXTRACTION_PROMPT_VERSION
     assert doc.extracted_at is not None
@@ -74,11 +74,10 @@ def test_real_replay_client_extracts_golden_upload(env, fake_extraction):
     r = upload(client, pdf)
     doc = get_doc(Session, r.json()["id"])
     assert json.loads(doc.extraction_json)["due_date"]["value"] == expected["fields"]["due_date"]
-    # The recorded total includes the fee (106,250), which Part 6's call_total_mismatch
-    # rule (capital_call lines only, 100,000) reports as an error. Known conflict,
-    # see docs/validation_rules.md; the golden file is not edited.
-    assert doc.status == "needs_review"
-    assert [a.severity for a in alerts(Session, doc.id, "call_total_mismatch")] == ["error"]
+    # The recorded total includes the fee (106,250 = 100,000 + 6,250), which
+    # call_total_mismatch accepts, so the real extraction validates clean.
+    assert doc.status == "processing"
+    assert json.loads(doc.validation_json)["findings"] == []
 
 
 def test_missing_cassette_keeps_document_for_review(env, fake_extraction):

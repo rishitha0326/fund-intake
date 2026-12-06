@@ -24,11 +24,14 @@ def test_10_total_not_equal_to_call_lines():
     assert "99,999.99" in f.message and "100,000.00" in f.message
 
 
-def test_11_fees_are_excluded_from_the_sum():
+def test_11_total_may_be_calls_alone_or_calls_plus_fees():
     # Clean case: total 100,000 equals the capital_call line; the 6,250 fee is not added.
     assert cc().findings == []
-    # Total equal to call + fee is therefore a mismatch under this rule.
-    assert codes(cc(total_called_amount=10_625_000)) == ["call_total_mismatch"]
+    # Notices that state the total due (call + fee, 106,250) also pass.
+    assert cc(total_called_amount=10_625_000).findings == []
+    # Anything else, such as the fee counted twice, is a mismatch.
+    [f] = cc(total_called_amount=11_250_000).findings
+    assert f.code == "call_total_mismatch" and "106,250.00 with fees" in f.message
 
 
 def test_other_items_are_excluded_and_multiple_call_lines_are_summed():
