@@ -1,0 +1,121 @@
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+import config
+import storage
+from database import get_db
+from models import Alert, Document
+from services import register_document
+from uploads import ValidationError
+
+router = APIRouter()
+
+
+def _doc_summary(d: Document) -> dict:
+    return {
+        "id": d.id,
+        "filename": d.filename,
+        "status": d.status,
+        "doc_type": d.doc_type,
+        "created_at": d.created_at,
+    }
+
+
+def _doc_detail(d: Document) -> dict:
+    return _doc_summary(d) | {
+        "sha256": d.sha256,
+        "page_count": d.page_count,
+        "storage_path": d.storage_path,
+        "holding_id": d.holding_id,
+        "fund_id": d.fund_id,
+        "updated_at": d.updated_at,
+    }
+
+
+def _alert(a: Alert) -> dict:
+    return {
+        "id": a.id,
+        "type": a.type,
+        "severity": a.severity,
+        "document_id": a.document_id,
+        "transaction_id": a.transaction_id,
+        "message": a.message,
+        "created_at": a.created_at,
+        "resolved_at": a.resolved_at,
+    }
+
+
+def _get_or_404(db: Session, model, id_: int):
+    obj = db.get(model, id_)
+    if obj is None:
+        raise HTTPException(404, f"{model.__name__} {id_} not found")
+    return obj
+
+
+@router.post("/documents", status_code=201)
+async def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    # Read one byte past the limit so oversize files are rejected without reading them whole.
+    data = await file.read(config.MAX_UPLOAD_BYTES + 1)
+    filename = file.filename or "upload.pdf"
+    try:
+        result = register_document(data, filename, db)
+    except ValidationError as e:
+        return JSONResponse(status_code=422, content={"detail": str(e)})
+
+    if result.status == "duplicate":
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "duplicate",
+                "existing_document_id": result.document_id,
+                "alert_id": result.alert_id,
+            },
+        )
+    return {
+        "id": result.document_id,
+        "status": "created",
+        "filename": filename,
+        "sha256": result.sha256,
+        "page_count": result.page_count,
+    }
+
+
+@router.get("/documents")
+def list_documents(db: Session = Depends(get_db)):
+    docs = db.scalars(select(Document).order_by(Document.created_at.desc(), Document.id.desc()))
+    return [_doc_summary(d) for d in docs]
+
+
+@router.get("/documents/{document_id}")
+def get_document(document_id: int, db: Session = Depends(get_db)):
+    return _doc_detail(_get_or_404(db, Document, document_id))
+
+
+@router.get("/documents/{document_id}/file")
+def get_document_file(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    path = storage.absolute_path(doc.storage_path) if doc.storage_path else None
+    if path is None or not path.is_file():
+        raise HTTPException(404, f"File for document {document_id} is missing from storage")
+    return FileResponse(path, media_type="application/pdf", filename=doc.filename)
+
+
+@router.get("/alerts")
+def list_alerts(db: Session = Depends(get_db)):
+    alerts = db.scalars(
+        select(Alert).where(Alert.resolved_at.is_(None)).order_by(Alert.created_at.desc(), Alert.id.desc())
+    )
+    return [_alert(a) for a in alerts]
+
+
+@router.post("/alerts/{alert_id}/resolve")
+def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
+    alert = _get_or_404(db, Alert, alert_id)
+    if alert.resolved_at is None:
+        alert.resolved_at = datetime.now(timezone.utc)
+        db.commit()
+    return _alert(alert)

@@ -4,6 +4,7 @@ const API = 'http://127.0.0.1:8000'
 
 const PAGES = {
   dashboard: 'Dashboard',
+  upload: 'Upload',
   funds: 'Funds',
   clients: 'Clients',
   review: 'Review',
@@ -74,6 +75,103 @@ function Clients() {
   )
 }
 
+// SQLite timestamps come back without a zone; they are UTC.
+function utcDate(s) {
+  return new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : `${s}Z`)
+}
+
+function Upload() {
+  const [file, setFile] = useState(null)
+  const [result, setResult] = useState(null)
+  const [docs, setDocs] = useState([])
+  const [alerts, setAlerts] = useState([])
+  const [error, setError] = useState(null)
+
+  const refresh = () => {
+    Promise.all([fetch(`${API}/documents`), fetch(`${API}/alerts`)])
+      .then(async ([d, a]) => {
+        if (!d.ok || !a.ok) throw new Error(`HTTP ${d.status}/${a.status}`)
+        setDocs(await d.json())
+        setAlerts(await a.json())
+        setError(null)
+      })
+      .catch((e) => setError(e.message))
+  }
+
+  useEffect(refresh, [])
+
+  const onUpload = async (e) => {
+    e.preventDefault()
+    if (!file) return
+    const form = new FormData()
+    form.append('file', file)
+    try {
+      const r = await fetch(`${API}/documents`, { method: 'POST', body: form })
+      const body = await r.json()
+      if (r.status === 201) setResult(`Uploaded: ${body.filename}`)
+      else if (r.status === 409)
+        setResult(`Duplicate: this file was already uploaded (existing document #${body.existing_document_id})`)
+      else if (r.status === 422) setResult(`Rejected: ${body.detail}`)
+      else setResult(`Unexpected response: HTTP ${r.status}`)
+    } catch (err) {
+      setResult(`Upload failed: ${err.message}`)
+    }
+    refresh()
+  }
+
+  const resolve = async (id) => {
+    await fetch(`${API}/alerts/${id}/resolve`, { method: 'POST' })
+    refresh()
+  }
+
+  return (
+    <>
+      <h1>Upload</h1>
+      <form onSubmit={onUpload}>
+        <input type="file" accept=".pdf" onChange={(e) => setFile(e.target.files[0] ?? null)} />{' '}
+        <button type="submit" disabled={!file}>Upload</button>
+      </form>
+      {result && <p>{result}</p>}
+      {error && <p className="error">Could not load: {error}</p>}
+
+      <h2>Documents</h2>
+      {docs.length === 0 ? (
+        <p>No documents yet.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Filename</th><th>Status</th><th>Uploaded</th></tr>
+          </thead>
+          <tbody>
+            {docs.map((d) => (
+              <tr key={d.id}>
+                <td>{d.id}</td>
+                <td><a href={`${API}/documents/${d.id}/file`} target="_blank" rel="noreferrer">{d.filename}</a></td>
+                <td>{d.status}</td>
+                <td>{utcDate(d.created_at).toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <h2>Unresolved alerts</h2>
+      {alerts.length === 0 ? (
+        <p>No unresolved alerts.</p>
+      ) : (
+        <ul>
+          {alerts.map((a) => (
+            <li key={a.id}>
+              [{a.severity}] {a.message}{' '}
+              <button onClick={() => resolve(a.id)}>Resolve</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 function Placeholder({ title }) {
   return (
     <>
@@ -106,6 +204,7 @@ export default function App() {
         {page === 'funds' && <Funds />}
         {page === 'clients' && <Clients />}
         {page === 'dashboard' && <Placeholder title="Dashboard" />}
+        {page === 'upload' && <Upload />}
         {page === 'review' && <Placeholder title="Review" />}
       </main>
     </div>

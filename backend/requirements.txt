@@ -6,3 +6,5 @@ pytest
 httpx
 pydantic
 alembic
+pypdf
+python-multipart
