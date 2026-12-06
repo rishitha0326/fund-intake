@@ -142,3 +142,12 @@ Every row is `draft`, gets the document's holding_id (null when unmatched; alert
 - Schema (migration adeaf6c0ae9b): transactions `rejected_reason`, `reviewed_by` (plain ADD COLUMN); new `transaction_edits` (index on transaction_id); statements rebuilt by hand for status `rejected` and `posted_at`, `posted_by`, `rejected_reason`, `reviewed_by`.
 - Frontend: `frontend/src/Review.jsx` (`#/review`): queue, PDF iframe at `#page=N` (clicking a row jumps to its source page), draft table with inline edit, Approve, Reject, "Approve all valid", alert banner with Resolve links. The reviewer name is kept in localStorage (`fundIntake.reviewer`).
 - Tests: `tests/test_review_api.py` (1-18 plus edit-lock and read endpoint checks).
+
+## Metrics (Part 10)
+- Definitions, rules and query shape: [docs/metrics.md](docs/metrics.md). Follow it exactly; only posted rows count, amounts are integer cents until the API formats them as `"125000.00"`.
+- `backend/metrics.py`: `holding_totals`, `holdings_totals`, `latest_statement(s)`, `holding_variance`, `fund_totals`, `firm_totals`, `investor_totals`, each taking a session and optional `as_of`. One grouped query for holding sums, one window query for latest statements; never query per holding (`tests/test_metrics_queries.py` fails on N+1).
+- The holdings commitment column is `commitment_cents` (renamed from `commitment_amount_cents` by migration da81e3d0e7e7, which also adds `ix_transactions_holding_id_type_status`).
+- A holding's currency is its fund's `commitment_currency`. Firm and investor totals are keyed by currency (`by_currency`, `mixed_currency`); never sum across currencies.
+- Endpoints (`backend/routers/dashboard.py`): `GET /dashboard?as_of=`, `GET /funds/{id}/summary`, `GET /investors/summary`, `GET /investors/{id}/summary`, `GET /holdings/{id}/timeline`, `GET /holdings/{id}/statements`. Invalid `as_of` is 422.
+- Frontend: `frontend/src/Dashboard.jsx` (Dashboard, Clients investor table, `#/funds/:id`, `#/investors/:id` with the ending-capital chart).
+- Tests: `tests/test_metrics.py` (scenarios A-F, hand-calculated literals), `tests/test_dashboard_api.py`, `tests/test_metrics_queries.py`; builders in `tests/metrics_helpers.py`.

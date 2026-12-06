@@ -91,7 +91,7 @@ def test_25_rematch_after_holding_created(env, fake_extraction):
     with Session() as db:
         dana = db.scalar(select(Investor).where(Investor.name == "Dana Whitfield IRA"))
         granite = db.scalar(select(Fund).where(Fund.name == "Granite Peak Capital Partners III"))
-        db.add(Holding(investor_id=dana.id, fund_id=granite.id, commitment_amount_cents=100_000_00))
+        db.add(Holding(investor_id=dana.id, fund_id=granite.id, commitment_cents=100_000_00))
         db.commit()
         holding_id = db.scalar(select(Holding.id).where(Holding.investor_id == dana.id,
                                                         Holding.fund_id == granite.id))

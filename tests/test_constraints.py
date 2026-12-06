@@ -27,7 +27,7 @@ def holding(db):
     fund = Fund(name="Test Fund")
     db.add_all([inv, fund])
     db.flush()
-    h = Holding(investor_id=inv.id, fund_id=fund.id, commitment_amount_cents=100_000_00)
+    h = Holding(investor_id=inv.id, fund_id=fund.id, commitment_cents=100_000_00)
     db.add(h)
     db.commit()
     return h
@@ -89,13 +89,13 @@ def test_holding_with_bad_investor_rejected(db):
     fund = Fund(name="Lonely Fund")
     db.add(fund)
     db.flush()
-    db.add(Holding(investor_id=9999, fund_id=fund.id, commitment_amount_cents=1))
+    db.add(Holding(investor_id=9999, fund_id=fund.id, commitment_cents=1))
     with pytest.raises(IntegrityError):
         db.commit()
 
 
 def test_duplicate_holding_rejected(db, holding):
-    db.add(Holding(investor_id=holding.investor_id, fund_id=holding.fund_id, commitment_amount_cents=1))
+    db.add(Holding(investor_id=holding.investor_id, fund_id=holding.fund_id, commitment_cents=1))
     with pytest.raises(IntegrityError):
         db.commit()
 

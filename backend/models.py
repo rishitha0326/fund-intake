@@ -64,7 +64,7 @@ class Holding(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     investor_id: Mapped[int] = mapped_column(ForeignKey("investors.id"), nullable=False)
     fund_id: Mapped[int] = mapped_column(ForeignKey("funds.id"), nullable=False)
-    commitment_amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    commitment_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class Round(Base):
@@ -159,6 +159,7 @@ class Transaction(Base):
         CheckConstraint(_in("status", TXN_STATUSES), name="status"),
         CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence"),
         Index(None, "holding_id", "type", "effective_date"),
+        Index(None, "holding_id", "type", "status"),  # Part 10 ledger aggregates
         Index(None, "document_id"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)

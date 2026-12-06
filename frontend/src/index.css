@@ -39,3 +39,26 @@ table.drafts tbody tr:hover { background: #f7f9fc; }
 .approve-all { padding: 6px 14px; }
 .reviewer-form { margin-bottom: 12px; }
 table.drafts select, table.drafts input { max-width: 150px; }
+/* Part 10: dashboard */
+.asof { margin-bottom: 16px; }
+.tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.tile { flex: 1 1 170px; border: 1px solid #ddd; border-radius: 6px; padding: 10px 14px; color: inherit; text-decoration: none; background: #fff; }
+a.tile:hover { border-color: #4a6fa5; }
+.tile-label { font-size: 0.85em; color: #555; }
+.tile-value { font-size: 1.4em; font-weight: 600; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.tile-sub { font-size: 0.75em; color: #666; }
+.tile-warn { background: #fff8e1; border-color: #f0d58a; }
+.empty { border: 1px dashed #bbb; border-radius: 6px; padding: 14px; margin: 12px 0 20px; background: #fafafa; }
+.neg { color: #b00020; }
+td.num, th.num { font-variant-numeric: tabular-nums; }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.card { flex: 0 1 280px; border: 1px solid #ddd; border-radius: 6px; padding: 10px 14px; cursor: pointer; }
+.card-selected { border-color: #4a6fa5; background: #eef3fb; }
+.card-title { font-weight: 600; margin-bottom: 6px; }
+.card dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 0.9em; }
+.card dt { color: #666; }
+.card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.chart { position: relative; max-width: 680px; margin-bottom: 12px; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart-tip { position: absolute; top: 0; transform: translateX(-50%); background: #fff; border: 1px solid #ccc; border-radius: 4px; padding: 4px 8px; font-size: 0.85em; pointer-events: none; white-space: nowrap; }
+table.compact { font-size: 0.9em; max-width: 900px; }

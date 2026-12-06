@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from database import get_db, init_db
 from models import Fund, Holding, Investor
 from money import from_cents
-from routers import documents, review
+from routers import dashboard, documents, review
 
 
 @asynccontextmanager
@@ -28,6 +28,7 @@ app.add_middleware(
 
 app.include_router(documents.router)
 app.include_router(review.router)
+app.include_router(dashboard.router)
 
 
 @app.get("/health")
@@ -66,7 +67,7 @@ def list_holdings(db: Session = Depends(get_db)):
             "investor_name": inv_name,
             "fund_id": h.fund_id,
             "fund_name": fund_name,
-            "commitment_amount": str(from_cents(h.commitment_amount_cents)),
+            "commitment_amount": str(from_cents(h.commitment_cents)),
         }
         for h, inv_name, fund_name in rows
     ]

@@ -30,7 +30,7 @@ def investor(db, name, account=None, holds=()):
     db.add(i)
     db.flush()
     for f in holds:
-        db.add(Holding(investor_id=i.id, fund_id=f.id, commitment_amount_cents=100_000_00))
+        db.add(Holding(investor_id=i.id, fund_id=f.id, commitment_cents=100_000_00))
     db.flush()
     return i
 

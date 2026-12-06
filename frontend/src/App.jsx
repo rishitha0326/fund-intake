@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Review from './Review.jsx'
+import { Dashboard, FundPage, InvestorPage, InvestorTable } from './Dashboard.jsx'
 
 const API = 'http://127.0.0.1:8000'
 
@@ -11,9 +12,12 @@ const PAGES = {
   review: 'Review',
 }
 
-function currentPage() {
-  const key = window.location.hash.replace('#/', '')
-  return PAGES[key] ? key : 'dashboard'
+// Routes: #/<page>, plus #/funds/:id and #/investors/:id (Part 10).
+function currentRoute() {
+  const parts = window.location.hash.replace(/^#\/?/, '').split('/')
+  if (parts[0] === 'funds' && /^\d+$/.test(parts[1] ?? '')) return { page: 'funds', fundId: parts[1] }
+  if (parts[0] === 'investors' && /^\d+$/.test(parts[1] ?? '')) return { page: 'clients', investorId: parts[1] }
+  return { page: PAGES[parts[0]] ? parts[0] : 'dashboard' }
 }
 
 function DataTable({ path, columns }) {
@@ -63,10 +67,8 @@ function Clients() {
   return (
     <>
       <h1>Clients</h1>
-      <DataTable
-        path="/investors"
-        columns={[['id', 'ID'], ['name', 'Name'], ['account_number', 'Account #']]}
-      />
+      <p className="muted">Totals across funds, posted rows only.</p>
+      <InvestorTable api={API} />
       <h2>Holdings</h2>
       <DataTable
         path="/holdings"
@@ -173,20 +175,12 @@ function Upload() {
   )
 }
 
-function Placeholder({ title }) {
-  return (
-    <>
-      <h1>{title}</h1>
-      <p>Coming in a later part.</p>
-    </>
-  )
-}
-
 export default function App() {
-  const [page, setPage] = useState(currentPage())
+  const [route, setRoute] = useState(currentRoute())
+  const { page } = route
 
   useEffect(() => {
-    const onHash = () => setPage(currentPage())
+    const onHash = () => setRoute(currentRoute())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
@@ -202,9 +196,10 @@ export default function App() {
         ))}
       </nav>
       <main>
-        {page === 'funds' && <Funds />}
-        {page === 'clients' && <Clients />}
-        {page === 'dashboard' && <Placeholder title="Dashboard" />}
+        {page === 'funds' && (route.fundId ? <FundPage key={route.fundId} api={API} id={route.fundId} /> : <Funds />)}
+        {page === 'clients' &&
+          (route.investorId ? <InvestorPage key={route.investorId} api={API} id={route.investorId} /> : <Clients />)}
+        {page === 'dashboard' && <Dashboard api={API} />}
         {page === 'upload' && <Upload />}
         {page === 'review' && <Review api={API} />}
       </main>

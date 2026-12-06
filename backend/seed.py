@@ -63,7 +63,7 @@ def seed_session(db) -> dict:
             select(Holding).where(Holding.investor_id == inv.id, Holding.fund_id == fund.id)
         )
         if exists is None:
-            db.add(Holding(investor_id=inv.id, fund_id=fund.id, commitment_amount_cents=to_cents(amount)))
+            db.add(Holding(investor_id=inv.id, fund_id=fund.id, commitment_cents=to_cents(amount)))
 
     db.commit()
     return {m.__tablename__: db.scalar(select(func.count()).select_from(m)) for m in (Fund, Investor, Holding)}
