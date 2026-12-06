@@ -4,8 +4,16 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Optional for now; later parts need it for extraction and chat.
+# Read from the environment (backend/.env locally). Never hard-code or log it.
+# llm.get_client() raises a clear error when it is missing.
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+
+# Model ids, exactly as specified in CLAUDE.md.
+CLASSIFIER_MODEL = "claude-haiku-5-5"
+
+# A supported type at or above this confidence goes straight to extraction;
+# below it, the document goes to human review.
+CLASSIFICATION_THRESHOLD = float(os.getenv("CLASSIFICATION_THRESHOLD", "0.8"))
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")
 
 # Uploaded PDFs are stored by content hash under this directory (relative to the

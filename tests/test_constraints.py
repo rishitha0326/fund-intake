@@ -149,3 +149,16 @@ def test_to_cents_rejects_junk(bad):
 def test_to_cents_rejects_float():
     with pytest.raises(TypeError):
         to_cents(1.1)
+
+
+@pytest.mark.parametrize("value", [-0.01, 1.01])
+def test_classification_confidence_out_of_range_rejected(db, value):
+    db.add(doc(classification_confidence=value))
+    with pytest.raises(IntegrityError):
+        db.commit()
+
+
+@pytest.mark.parametrize("value", [None, 0.0, 0.8, 1.0])
+def test_classification_confidence_in_range_allowed(db, value):
+    db.add(doc(classification_confidence=value))
+    db.commit()

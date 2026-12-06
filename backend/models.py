@@ -85,6 +85,11 @@ class Document(Base):
     __table_args__ = (
         CheckConstraint(f"doc_type IS NULL OR {_in('doc_type', DOC_TYPES)}", name="doc_type"),
         CheckConstraint(_in("status", DOC_STATUSES), name="status"),
+        CheckConstraint(
+            "classification_confidence IS NULL OR "
+            "(classification_confidence >= 0 AND classification_confidence <= 1)",
+            name="classification_confidence",
+        ),
         Index(None, "holding_id"),
         Index(None, "fund_id"),
     )
@@ -97,6 +102,12 @@ class Document(Base):
     fund_id: Mapped[int | None] = mapped_column(ForeignKey("funds.id"))
     page_count: Mapped[int | None] = mapped_column(Integer)
     storage_path: Mapped[str | None] = mapped_column(String)
+    # Classification (Part 4). doc_type holds a supported type only; a model
+    # verdict of "unsupported" leaves doc_type NULL and sets status=rejected.
+    classification_confidence: Mapped[float | None] = mapped_column(Float)
+    classified_by_model: Mapped[str | None] = mapped_column(Text)
+    classification_reason: Mapped[str | None] = mapped_column(Text)
+    classified_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
     created_at = created_at_col()
     updated_at = updated_at_col()
 

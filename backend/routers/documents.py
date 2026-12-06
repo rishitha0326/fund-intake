@@ -9,7 +9,13 @@ import config
 import storage
 from database import get_db
 from models import Alert, Document, DocumentPage
-from services import ExtractionError, register_document
+from services import (
+    ExtractionError,
+    ReclassifyNotAllowed,
+    StoredFileMissing,
+    reclassify_document,
+    register_document,
+)
 from uploads import ValidationError
 
 router = APIRouter()
@@ -30,9 +36,19 @@ def _doc_detail(d: Document) -> dict:
         "sha256": d.sha256,
         "page_count": d.page_count,
         "storage_path": d.storage_path,
+        **_classification(d),
         "holding_id": d.holding_id,
         "fund_id": d.fund_id,
         "updated_at": d.updated_at,
+    }
+
+
+def _classification(d: Document) -> dict:
+    return {
+        "classification_confidence": d.classification_confidence,
+        "classification_reason": d.classification_reason,
+        "classified_by_model": d.classified_by_model,
+        "classified_at": d.classified_at,
     }
 
 
@@ -83,7 +99,20 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
         "filename": filename,
         "sha256": result.sha256,
         "page_count": result.page_count,
+        "document_status": result.document_status,
     }
+
+
+@router.post("/documents/{document_id}/classify")
+def classify_existing_document(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    try:
+        reclassify_document(db, doc)
+    except ReclassifyNotAllowed as e:
+        raise HTTPException(409, str(e))
+    except StoredFileMissing as e:
+        raise HTTPException(404, str(e))
+    return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_classification(doc)}
 
 
 @router.get("/documents")

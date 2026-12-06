@@ -139,3 +139,95 @@ def make_capital_call_like_pdf() -> bytes:
     c.showPage()
     c.save()
     return buf.getvalue()
+
+
+# ---- Part 4 classification fixtures ------------------------------------------
+# One generator per document type. All reuse make_text_pdf / the capital call
+# generator above, so they have real text layers with type-typical wording.
+
+def make_capital_call_fixture() -> bytes:
+    """A capital call notice (the Part 3 two-page notice)."""
+    return make_capital_call_like_pdf()
+
+
+def make_distribution_fixture() -> bytes:
+    return make_text_pdf([
+        "\n".join([
+            "Granite Peak Capital Partners III, L.P.",
+            "DISTRIBUTION NOTICE No. 2",
+            "",
+            "To: Alder Family Trust",
+            "Investor ID: ACC-1001",
+            "Distribution Date: October 30, 2026",
+            "",
+            "Dear Limited Partner,",
+            "The General Partner is pleased to announce a distribution to the Limited",
+            "Partners following the sale of the Partnership's interest in Northwind Logistics.",
+            "Your pro rata share will be wired to the account on file on the distribution date.",
+            "",
+            "Description                                   Amount (USD)",
+            "Return of Capital                               $40,000.00",
+            "Realized Gain                                   $22,500.00",
+            "Less: Withholding                                ($1,250.00)",
+            "Net Distribution to Investor                    $61,250.00",
+            "",
+            "Cumulative distributions to date: $135,000.00",
+            "No action is required on your part.",
+        ]),
+    ])
+
+
+def make_capital_account_statement_fixture() -> bytes:
+    return make_text_pdf([
+        "\n".join([
+            "Granite Peak Capital Partners III, L.P.",
+            "STATEMENT OF PARTNER'S CAPITAL ACCOUNT",
+            "For the quarter ended September 30, 2026",
+            "",
+            "Partner: Alder Family Trust",
+            "Investor ID: ACC-1001",
+            "Commitment: $1,000,000.00",
+            "",
+            "                                    Quarter        Inception to Date",
+            "Beginning capital balance       $412,300.00          $0.00",
+            "Contributions                    $50,000.00        $400,000.00",
+            "Distributions                   ($25,000.00)      ($135,000.00)",
+            "Management fees                  ($6,250.00)       ($48,000.00)",
+            "Net realized / unrealized gain   $18,950.00        $233,000.00",
+            "Ending capital balance          $450,000.00        $450,000.00",
+            "",
+            "Unfunded commitment: $600,000.00",
+            "This statement is for informational purposes. Values are unaudited.",
+        ]),
+    ])
+
+
+def make_unsupported_letter_fixture() -> bytes:
+    """A general letter to investors: not a call, distribution, or statement."""
+    return make_text_pdf([
+        "\n".join([
+            "Granite Peak Capital Partners",
+            "November 2, 2026",
+            "",
+            "Dear Investors,",
+            "We are writing to share some news about our firm. Effective January 1, 2027,",
+            "our investor relations team will move to a new office at 200 Market Street.",
+            "We are also pleased to welcome two new partners to the investment committee.",
+            "",
+            "Our annual meeting will take place in Denver on March 12, 2027. Formal",
+            "invitations and a registration link will follow in the coming weeks.",
+            "",
+            "Thank you for your continued partnership.",
+            "",
+            "Sincerely,",
+            "The Granite Peak Team",
+        ]),
+    ])
+
+
+CLASSIFICATION_FIXTURES = {
+    "capital_call": make_capital_call_fixture,
+    "distribution": make_distribution_fixture,
+    "capital_account_statement": make_capital_account_statement_fixture,
+    "unsupported": make_unsupported_letter_fixture,
+}

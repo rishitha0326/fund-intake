@@ -65,3 +65,33 @@ def test_models_match_migrations(db_path):
     """No drift: autogenerate against a migrated db finds nothing to do."""
     run(ALEMBIC + ["upgrade", "head"], db_path)
     run(ALEMBIC + ["check"], db_path)
+
+
+def test_classification_migration_keeps_existing_documents_and_pages(db_path):
+    """Part 4 adds columns in place. A table rebuild would fail here, because
+    document_pages and alerts reference documents and foreign keys are on."""
+    run(ALEMBIC + ["upgrade", "23dcf15f1ba3"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO documents (id, sha256, filename, status) VALUES (1, ?, 'a.pdf', 'uploaded')",
+            ("a" * 64,),
+        )
+        conn.execute(
+            "INSERT INTO document_pages (document_id, page_number, text, char_count, has_text) "
+            "VALUES (1, 1, 'hello', 5, 0)"
+        )
+        conn.execute(
+            "INSERT INTO alerts (type, severity, document_id, message) VALUES ('x', 'info', 1, 'm')"
+        )
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT filename, classification_confidence FROM documents").fetchall() == [("a.pdf", None)]
+        assert conn.execute("SELECT COUNT(*) FROM document_pages").fetchone()[0] == 1
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE documents SET classification_confidence = 1.5")
+    run(ALEMBIC + ["downgrade", "23dcf15f1ba3"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
+        assert "classification_confidence" not in cols
+        assert conn.execute("SELECT COUNT(*) FROM document_pages").fetchone()[0] == 1

@@ -11,3 +11,4 @@ python-multipart
 pdfplumber
 reportlab
 Pillow
+anthropic>=2.17,<3

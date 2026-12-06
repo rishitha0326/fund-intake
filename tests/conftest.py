@@ -19,6 +19,43 @@ import io  # noqa: E402
 import pytest  # noqa: E402
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "live: calls the real Claude API (skipped unless RUN_LIVE=1 and ANTHROPIC_API_KEY are set)"
+    )
+
+
+@pytest.fixture(autouse=True)
+def fake_llm(request, monkeypatch):
+    """No test reaches the real Claude client unless it is marked live.
+
+    llm.get_client returns a FakeClassifierClient (capital_call, 0.95 by
+    default; tests replace fake_llm.client to change it), and constructing the
+    real LLMClient fails loudly.
+    """
+    if request.node.get_closest_marker("live"):
+        yield None
+        return
+    import llm
+    from fakes import FakeClassifierClient
+
+    holder = type("FakeLLM", (), {})()
+    holder.client = FakeClassifierClient()
+    holder.get_client_calls = 0
+    holder.real_get_client = llm.get_client  # raises on a missing key before building anything
+
+    def _get_client():
+        holder.get_client_calls += 1
+        return holder.client
+
+    def _no_real_client(*_a, **_k):
+        raise AssertionError("A test tried to construct the real Anthropic client")
+
+    monkeypatch.setattr(llm, "get_client", _get_client)
+    monkeypatch.setattr(llm.LLMClient, "__init__", _no_real_client)
+    yield holder
+
+
 @pytest.fixture
 def make_pdf():
     """Build a small valid PDF in memory. No binary fixtures are committed."""
