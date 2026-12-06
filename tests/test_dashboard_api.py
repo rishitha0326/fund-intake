@@ -126,3 +126,18 @@ def test_statements_newest_first_without_drafts(ledger, client):
         ("2026-06-30", "380000.00"), ("2026-03-31", "240000.00")]
     assert all(isinstance(r["document_id"], int) for r in rows)
     assert client.get("/holdings/9999/statements").status_code == 404
+
+
+def test_dashboard_last_posted_at_is_latest_posted_row(ledger, client):
+    """Part 11: "Last updated" comes from the newest posted_at; drafts never count."""
+    from datetime import datetime
+
+    h = scenario_a(ledger)
+    assert client.get("/dashboard").json()["last_posted_at"] is None  # helper rows carry no posted_at
+    early, late = datetime(2026, 3, 1, 9, 0), datetime(2026, 3, 2, 15, 30)
+    ledger.txn(h, "fee", 100, date(2026, 3, 1)).posted_at = early
+    s = ledger.statement(h, date(2026, 3, 31), 500_000_00)
+    s.posted_at = late
+    ledger.txn(h, "fee", 100, date(2026, 3, 1), status="draft").posted_at = datetime(2027, 1, 1)
+    ledger.commit()
+    assert client.get("/dashboard").json()["last_posted_at"].startswith("2026-03-02T15:30")

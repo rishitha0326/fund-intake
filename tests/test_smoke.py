@@ -8,7 +8,7 @@ def test_health():
     with TestClient(app) as client:
         r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    assert r.json() == {"status": "ok", "database": "ok", "queue_depth": 0}
 
 
 def test_funds_after_seed():

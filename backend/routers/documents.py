@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
@@ -11,7 +11,7 @@ import config
 import pipeline
 import storage
 from database import get_db
-from models import TXN_STATUSES, TXN_TYPES, Alert, Document, DocumentPage, Statement, Transaction
+from models import SEVERITIES, TXN_STATUSES, TXN_TYPES, Alert, Document, DocumentPage, Statement, Transaction
 from money import from_cents
 from pydantic import BaseModel
 
@@ -162,6 +162,7 @@ def _alert(a: Alert) -> dict:
         "message": a.message,
         "created_at": a.created_at,
         "resolved_at": a.resolved_at,
+        "resolved_by": a.resolved_by,
     }
 
 
@@ -393,17 +394,31 @@ def get_document_file(document_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/alerts")
-def list_alerts(db: Session = Depends(get_db)):
-    alerts = db.scalars(
-        select(Alert).where(Alert.resolved_at.is_(None)).order_by(Alert.created_at.desc(), Alert.id.desc())
-    )
-    return [_alert(a) for a in alerts]
+def list_alerts(severity: str | None = None, type: str | None = None, document_id: int | None = None,
+                include_resolved: bool = False, db: Session = Depends(get_db)):
+    """Unresolved alerts, newest first. Filters (Part 11): severity, type,
+    document_id; include_resolved=true adds resolved ones."""
+    if severity is not None and severity not in SEVERITIES:
+        raise HTTPException(422, f"severity must be one of {', '.join(SEVERITIES)}")
+    q = select(Alert).order_by(Alert.created_at.desc(), Alert.id.desc())
+    if not include_resolved:
+        q = q.where(Alert.resolved_at.is_(None))
+    for column, value in ((Alert.severity, severity), (Alert.type, type), (Alert.document_id, document_id)):
+        if value is not None:
+            q = q.where(column == value)
+    return [_alert(a) for a in db.scalars(q)]
 
 
 @router.post("/alerts/{alert_id}/resolve")
-def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
+def resolve_alert(alert_id: int, x_reviewer: str | None = Header(default=None), db: Session = Depends(get_db)):
+    """Part 11: needs X-Reviewer (same rule as the review endpoints); the name goes
+    to resolved_by. Resolving an already resolved alert changes nothing."""
+    from routers.review import reviewer_name  # routers.review imports this module
+
+    reviewer = reviewer_name(x_reviewer)
     alert = _get_or_404(db, Alert, alert_id)
     if alert.resolved_at is None:
         alert.resolved_at = datetime.now(timezone.utc)
+        alert.resolved_by = reviewer
         db.commit()
     return _alert(alert)

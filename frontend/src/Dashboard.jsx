@@ -1,143 +1,120 @@
-// Part 10: dashboard, clients table, fund and investor pages.
+// Part 10: dashboard, clients table, fund and investor pages. Part 11: shared
+// API client, as-of from the top bar, loading/empty/error states, "Last
+// updated", and colors from CSS variables so light and dark mode both read.
 // Every number comes from the API (posted rows only); this file only formats.
-import { useEffect, useState } from 'react'
-
-const SERIES_BLUE = '#257de0' // validated single-series color (dataviz palette, light surface)
-
-function money(value, currency) {
-  if (value === null || value === undefined) return '—'
-  const n = Number(value)
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD' }).format(n)
-  } catch {
-    return `${currency ?? ''} ${n.toFixed(2)}`
-  }
-}
-
-function useApi(api, path) {
-  const [state, setState] = useState({ data: null, error: null })
-  useEffect(() => {
-    let live = true
-    fetch(`${api}${path}`)
-      .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json()).detail ?? `HTTP ${r.status}`))))
-      .then((data) => live && setState({ data, error: null }))
-      .catch((e) => live && setState({ data: null, error: String(e.message) }))
-    return () => { live = false }
-  }, [api, path])
-  return state
-}
+import { useState } from 'react'
+import { fileUrl, money, useApi, utcDate } from './api.js'
+import { Async, Empty, ErrorState, Loading } from './ui.jsx'
 
 function asOfQuery(asOf) {
   return asOf ? `?as_of=${asOf}` : ''
 }
 
-function AsOfPicker({ asOf, setAsOf }) {
-  return (
-    <div className="asof">
-      <label>
-        As of{' '}
-        <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
-      </label>{' '}
-      {asOf ? <button onClick={() => setAsOf('')}>Show all dates</button> : <span className="muted">all posted rows</span>}
-    </div>
-  )
-}
-
-function Tile({ label, value, sub, tone, href }) {
+// A stat tile. A warning tone always comes with an icon and words, never color alone.
+function Tile({ label, value, sub, tone, href, testid, warnText }) {
   const body = (
     <>
       <div className="tile-label">{label}</div>
-      <div className="tile-value">{value}</div>
-      <div className="tile-sub">{sub}</div>
+      <div className="tile-value" data-testid={testid ? `${testid}-value` : undefined}>{value}</div>
+      <div className="tile-sub">
+        {warnText && <span className="warn-text"><span aria-hidden="true">⚠</span> {warnText} · </span>}
+        {sub}
+      </div>
     </>
   )
+  const cls = `tile ${tone ?? ''}`
   return href
-    ? <a className={`tile ${tone ?? ''}`} href={href}>{body}</a>
-    : <div className={`tile ${tone ?? ''}`}>{body}</div>
+    ? <a className={cls} href={href} data-testid={testid}>{body}</a>
+    : <div className={cls} data-testid={testid}>{body}</div>
 }
 
 function TotalsTiles({ totals }) {
   const c = totals.currency
+  const over = totals.over_called_holdings
   return (
     <>
-      <Tile label={`Total commitment${c ? ` (${c})` : ''}`} value={money(totals.commitment, c)} sub="posted only" />
-      <Tile label="Called capital" value={money(totals.called, c)} sub="posted only" />
-      <Tile
-        label="Unfunded commitment"
-        value={money(totals.unfunded, c)}
-        sub={totals.over_called_holdings ? `posted only · ${totals.over_called_holdings} over-called` : 'posted only'}
-      />
-      <Tile label="Distributed" value={money(totals.distributed, c)} sub={`posted only · incl. ${money(totals.return_of_capital, c)} return of capital`} />
-      <Tile label="Fees" value={money(totals.fees, c)} sub="posted only" />
+      <Tile testid="tile-commitment" label={`Total commitment${c ? ` (${c})` : ''}`} value={money(totals.commitment, c)} sub="posted only" />
+      <Tile testid="tile-called" label="Called capital" value={money(totals.called, c)} sub="posted only" />
+      <Tile testid="tile-unfunded" label="Unfunded commitment" value={money(totals.unfunded, c)}
+        tone={over ? 'tile-warn' : ''} warnText={over ? `${over} over-called` : null} sub="posted only" />
+      <Tile testid="tile-distributed" label="Distributed" value={money(totals.distributed, c)}
+        sub={`posted only · incl. ${money(totals.return_of_capital, c)} return of capital`} />
+      <Tile testid="tile-fees" label="Fees" value={money(totals.fees, c)} sub="posted only" />
     </>
   )
 }
 
-export function Dashboard({ api }) {
-  const [asOf, setAsOf] = useState('')
-  const { data, error } = useApi(api, `/dashboard${asOfQuery(asOf)}`)
-
+export function Dashboard({ asOf }) {
+  const q = useApi(`/dashboard${asOfQuery(asOf)}`)
   return (
     <>
-      <h1>Dashboard</h1>
-      <AsOfPicker asOf={asOf} setAsOf={setAsOf} />
-      {error && <p className="error">Could not load the dashboard: {error}</p>}
-      {data && (
-        <>
-          {data.firm.mixed_currency && (
-            <p className="banner">Holdings use more than one currency. Totals are shown per currency and never added together.</p>
-          )}
-          {Object.values(data.firm.by_currency).map((t) => (
-            <div className="tiles" key={t.currency}><TotalsTiles totals={t} /></div>
-          ))}
-          <div className="tiles">
-            <Tile
-              label="Pending review"
-              value={data.pending_review.total}
-              sub={`${data.pending_review.draft_transactions} draft transactions · ${data.pending_review.draft_statements} draft statements · open Review`}
-              tone={data.pending_review.total > 0 ? 'tile-warn' : ''}
-              href="#/review"
-            />
-            <Tile
-              label="Unresolved alerts"
-              value={data.unresolved_alerts.error + data.unresolved_alerts.warning + data.unresolved_alerts.info}
-              sub={`${data.unresolved_alerts.error} error · ${data.unresolved_alerts.warning} warning · ${data.unresolved_alerts.info} info`}
-            />
-          </div>
-
-          {data.empty && (
-            <div className="empty">
-              <strong>No posted rows{asOf ? ` on or before ${asOf}` : ' yet'}.</strong> Called, distributed and fee totals
-              stay at zero until a reviewer approves transactions on the <a href="#/review">Review</a> page.
+      <div className="page-head">
+        <h1>Dashboard</h1>
+        {q.data && (
+          <span className="muted" data-testid="last-updated">
+            Last updated {q.data.last_posted_at ? utcDate(q.data.last_posted_at).toLocaleString() : 'never (nothing posted yet)'}
+          </span>
+        )}
+      </div>
+      <Async q={q} what="the dashboard">
+        {(data) => (
+          <>
+            {data.empty && (
+              <Empty testid="dashboard-empty">
+                <strong>No posted transactions{asOf ? ` on or before ${asOf}` : ' yet'}.</strong>{' '}
+                {asOf
+                  ? 'Pick a later date or clear the as-of filter.'
+                  : <>Upload a capital call, distribution, or statement on the <a href="#/upload">Upload</a> page, then approve its rows on the <a href="#/review">Review</a> page.</>}
+              </Empty>
+            )}
+            {data.firm.mixed_currency && (
+              <p className="banner"><span aria-hidden="true">ℹ</span> Holdings use more than one currency. Totals are shown per currency and never added together.</p>
+            )}
+            {Object.values(data.firm.by_currency).map((t) => (
+              <div className="tiles" key={t.currency} data-testid={`tiles-${t.currency}`}><TotalsTiles totals={t} /></div>
+            ))}
+            <div className="tiles">
+              <Tile testid="tile-pending" label="Pending review" value={data.pending_review.total}
+                sub={`${data.pending_review.draft_transactions} draft transactions · ${data.pending_review.draft_statements} draft statements · open Review`}
+                tone={data.pending_review.total > 0 ? 'tile-warn' : ''}
+                warnText={data.pending_review.total > 0 ? 'waiting' : null} href="#/review" />
+              <Tile testid="tile-alerts" label="Unresolved alerts"
+                value={data.unresolved_alerts.error + data.unresolved_alerts.warning + data.unresolved_alerts.info}
+                tone={data.unresolved_alerts.error > 0 ? 'tile-warn' : ''}
+                warnText={data.unresolved_alerts.error > 0 ? `${data.unresolved_alerts.error} error` : null}
+                sub={`${data.unresolved_alerts.error} error · ${data.unresolved_alerts.warning} warning · ${data.unresolved_alerts.info} info · open Alerts`}
+                href="#/alerts" />
             </div>
-          )}
 
-          <h2>Funds</h2>
-          {data.funds.length === 0 ? <p>No funds yet. Run the seed script.</p> : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Fund</th><th className="num">Holdings</th><th className="num">Commitment</th>
-                  <th className="num">Called</th><th className="num">Unfunded</th><th className="num">Distributed</th><th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.funds.map((f) => (
-                  <tr key={f.fund_id}>
-                    <td>{f.fund_name}</td>
-                    <td className="num">{f.holding_count}</td>
-                    <td className="num">{money(f.commitment, f.currency)}</td>
-                    <td className="num">{money(f.called, f.currency)}</td>
-                    <td className={`num ${Number(f.unfunded) < 0 ? 'neg' : ''}`}>{money(f.unfunded, f.currency)}</td>
-                    <td className="num">{money(f.distributed, f.currency)}</td>
-                    <td><a href={`#/funds/${f.fund_id}`}>Fund page</a></td>
+            <h2>Funds</h2>
+            {data.funds.length === 0 ? <Empty>No funds yet. Run the seed script (cd backend &amp;&amp; python seed.py).</Empty> : (
+              <table data-testid="fund-table">
+                <thead>
+                  <tr>
+                    <th>Fund</th><th className="num">Holdings</th><th className="num">Commitment</th>
+                    <th className="num">Called</th><th className="num">Unfunded</th><th className="num">Distributed</th><th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </>
-      )}
+                </thead>
+                <tbody>
+                  {data.funds.map((f) => (
+                    <tr key={f.fund_id} data-testid="fund-row">
+                      <td>{f.fund_name}</td>
+                      <td className="num">{f.holding_count}</td>
+                      <td className="num">{money(f.commitment, f.currency)}</td>
+                      <td className="num">{money(f.called, f.currency)}</td>
+                      <td className={`num ${Number(f.unfunded) < 0 ? 'neg' : ''}`}>
+                        {money(f.unfunded, f.currency)}{Number(f.unfunded) < 0 && <> <span aria-hidden="true">⚠</span> over-called</>}
+                      </td>
+                      <td className="num">{money(f.distributed, f.currency)}</td>
+                      <td><a href={`#/funds/${f.fund_id}`}>Fund page</a></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </Async>
     </>
   )
 }
@@ -148,69 +125,76 @@ function CurrencyCell({ byCurrency, field }) {
   return entries.map((t) => <div key={t.currency}>{money(t[field], t.currency)}</div>)
 }
 
-export function InvestorTable({ api }) {
-  const { data, error } = useApi(api, '/investors/summary')
-  if (error) return <p className="error">Could not load investors: {error}</p>
-  if (!data) return <p>Loading…</p>
-  if (data.length === 0) return <p>No investors yet. Run the seed script.</p>
+export function InvestorTable() {
+  const q = useApi('/investors/summary')
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>Investor</th><th className="num">Funds</th><th className="num">Commitment</th><th className="num">Called</th>
-          <th className="num">Unfunded</th><th className="num">Distributed</th><th>Latest statement</th>
-        </tr>
-      </thead>
-      <tbody>
-        {data.map((i) => (
-          <tr key={i.investor_id}>
-            <td><a href={`#/investors/${i.investor_id}`}>{i.investor_name}</a></td>
-            <td className="num">{i.fund_count}</td>
-            {['commitment', 'called', 'unfunded', 'distributed'].map((f) => (
-              <td className="num" key={f}><CurrencyCell byCurrency={i.by_currency} field={f} /></td>
+    <Async q={q} what="investors" empty="No investors yet. Run the seed script (cd backend && python seed.py).">
+      {(data) => (
+        <table data-testid="investor-table">
+          <thead>
+            <tr>
+              <th>Investor</th><th className="num">Funds</th><th className="num">Commitment</th><th className="num">Called</th>
+              <th className="num">Unfunded</th><th className="num">Distributed</th><th>Latest statement</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((i) => (
+              <tr key={i.investor_id}>
+                <td><a href={`#/investors/${i.investor_id}`}>{i.investor_name}</a></td>
+                <td className="num">{i.fund_count}</td>
+                {['commitment', 'called', 'unfunded', 'distributed'].map((f) => (
+                  <td className="num" key={f}><CurrencyCell byCurrency={i.by_currency} field={f} /></td>
+                ))}
+                <td>{i.latest_statement_date ?? '—'}</td>
+              </tr>
             ))}
-            <td>{i.latest_statement_date ?? '—'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+          </tbody>
+        </table>
+      )}
+    </Async>
   )
 }
 
-export function FundPage({ api, id }) {
-  const [asOf, setAsOf] = useState('')
-  const { data, error } = useApi(api, `/funds/${id}/summary${asOfQuery(asOf)}`)
-  if (error) return <p className="error">Could not load fund {id}: {error}</p>
-  if (!data) return <p>Loading…</p>
-  const f = data.fund
+export function FundPage({ id, asOf }) {
+  const q = useApi(`/funds/${id}/summary${asOfQuery(asOf)}`)
   return (
     <>
-      <p><a href="#/dashboard">← Dashboard</a></p>
-      <h1>{f.fund_name}</h1>
-      <AsOfPicker asOf={asOf} setAsOf={setAsOf} />
-      <div className="tiles"><TotalsTiles totals={f} /></div>
-      <h2>Holdings</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Investor</th><th className="num">Commitment</th><th className="num">Called</th><th className="num">Unfunded</th>
-            <th className="num">Distributed</th><th className="num">Fees</th><th>Latest statement</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.holdings.map((h) => (
-            <tr key={h.holding_id}>
-              <td><a href={`#/investors/${h.investor_id}`}>{h.investor_name}</a></td>
-              <td className="num">{money(h.commitment, h.currency)}</td>
-              <td className="num">{money(h.called, h.currency)}</td>
-              <td className={`num ${h.over_called ? 'neg' : ''}`}>{money(h.unfunded, h.currency)}{h.over_called && ' (over-called)'}</td>
-              <td className="num">{money(h.distributed, h.currency)}</td>
-              <td className="num">{money(h.fees, h.currency)}</td>
-              <td>{h.latest_statement ? h.latest_statement.as_of_date : '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <p><a href="#/funds">← Funds</a></p>
+      <Async q={q} what={`fund ${id}`}>
+        {(data) => {
+          const f = data.fund
+          return (
+            <>
+              <h1>{f.fund_name}</h1>
+              <div className="tiles"><TotalsTiles totals={f} /></div>
+              <h2>Holdings</h2>
+              {data.holdings.length === 0 ? <Empty>No holdings in this fund yet.</Empty> : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Investor</th><th className="num">Commitment</th><th className="num">Called</th><th className="num">Unfunded</th>
+                      <th className="num">Distributed</th><th className="num">Fees</th><th>Latest statement</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.holdings.map((h) => (
+                      <tr key={h.holding_id}>
+                        <td><a href={`#/investors/${h.investor_id}`}>{h.investor_name}</a></td>
+                        <td className="num">{money(h.commitment, h.currency)}</td>
+                        <td className="num">{money(h.called, h.currency)}</td>
+                        <td className={`num ${h.over_called ? 'neg' : ''}`}>{money(h.unfunded, h.currency)}{h.over_called && <> <span aria-hidden="true">⚠</span> over-called</>}</td>
+                        <td className="num">{money(h.distributed, h.currency)}</td>
+                        <td className="num">{money(h.fees, h.currency)}</td>
+                        <td>{h.latest_statement ? h.latest_statement.as_of_date : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )
+        }}
+      </Async>
     </>
   )
 }
@@ -285,24 +269,24 @@ function EndingCapitalChart({ statements, currency }) {
         onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
         {ticks.map((tv) => (
           <g key={tv}>
-            <line x1={m.left} x2={W - m.right} y1={y(tv)} y2={y(tv)} stroke={tv === 0 ? '#c2c2c2' : '#e7e7e7'} strokeWidth="1" />
-            <text x={m.left - 8} y={y(tv)} textAnchor="end" dominantBaseline="middle" fontSize="11" fill="#666">{compact(tv)}</text>
+            <line x1={m.left} x2={W - m.right} y1={y(tv)} y2={y(tv)} className={tv === 0 ? 'chart-axis' : 'chart-grid'} strokeWidth="1" />
+            <text x={m.left - 8} y={y(tv)} textAnchor="end" dominantBaseline="middle" fontSize="11" className="chart-ink">{compact(tv)}</text>
           </g>
         ))}
         {points.map((p, i) => (
           <text key={p.id} x={x(t[i])} y={H - m.bottom + 16}
-            textAnchor={points.length > 1 && i === points.length - 1 ? 'end' : points.length > 1 && i === 0 ? 'start' : 'middle'} fontSize="11" fill="#666">{p.as_of_date}</text>
+            textAnchor={points.length > 1 && i === points.length - 1 ? 'end' : points.length > 1 && i === 0 ? 'start' : 'middle'} fontSize="11" className="chart-ink">{p.as_of_date}</text>
         ))}
-        <text x={m.left + iw / 2} y={H - 6} textAnchor="middle" fontSize="12" fill="#666">Statement date (as of)</text>
-        <text transform={`translate(14 ${m.top + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="#666">
+        <text x={m.left + iw / 2} y={H - 6} textAnchor="middle" fontSize="12" className="chart-ink">Statement date (as of)</text>
+        <text transform={`translate(14 ${m.top + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" className="chart-ink">
           Ending capital ({currency})
         </text>
         {hover !== null && (
-          <line x1={x(t[hover])} x2={x(t[hover])} y1={m.top} y2={m.top + ih} stroke="#c2c2c2" strokeWidth="1" />
+          <line x1={x(t[hover])} x2={x(t[hover])} y1={m.top} y2={m.top + ih} className="chart-axis" strokeWidth="1" />
         )}
-        <path d={path} fill="none" stroke={SERIES_BLUE} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        <path d={path} fill="none" className="chart-line" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         {points.map((p, i) => (
-          <circle key={p.id} cx={x(t[i])} cy={y(v[i])} r={hover === i ? 5 : 4} fill={SERIES_BLUE} stroke="#fff" strokeWidth="2" />
+          <circle key={p.id} cx={x(t[i])} cy={y(v[i])} r={hover === i ? 5 : 4} className="chart-dot" strokeWidth="2" />
         ))}
       </svg>
       {hover !== null && (
@@ -320,14 +304,15 @@ const TYPE_LABELS = {
   return_of_capital: 'Return of capital (part of distribution)', capital_account_statement: 'Statement',
 }
 
-function HoldingDetail({ api, holding }) {
-  const timeline = useApi(api, `/holdings/${holding.holding_id}/timeline`)
-  const statements = useApi(api, `/holdings/${holding.holding_id}/statements`)
+function HoldingDetail({ holding }) {
+  const timeline = useApi(`/holdings/${holding.holding_id}/timeline`)
+  const statements = useApi(`/holdings/${holding.holding_id}/statements`)
   const c = holding.currency
   return (
     <>
       <h2>{holding.fund_name}: ending capital over time</h2>
-      {statements.error && <p className="error">{statements.error}</p>}
+      {statements.error && <ErrorState message={statements.error} onRetry={statements.reload} />}
+      {!statements.data && !statements.error && <Loading what="statements" />}
       {statements.data && <EndingCapitalChart statements={statements.data} currency={c} />}
       {statements.data && statements.data.length > 0 && (
         <table className="compact">
@@ -339,7 +324,7 @@ function HoldingDetail({ api, holding }) {
                 <td className="num">{money(s.ending_capital, c)}</td>
                 <td className="num">{money(s.contributions_to_date, c)}</td>
                 <td className="num">{money(s.distributions_to_date, c)}</td>
-                <td><a href={`${api}/documents/${s.document_id}/file#page=1`} target="_blank" rel="noreferrer">PDF</a></td>
+                <td><a href={fileUrl(s.document_id, 1)} target="_blank" rel="noreferrer">PDF</a></td>
               </tr>
             ))}
           </tbody>
@@ -347,7 +332,8 @@ function HoldingDetail({ api, holding }) {
       )}
 
       <h2>{holding.fund_name}: timeline</h2>
-      {timeline.error && <p className="error">{timeline.error}</p>}
+      {timeline.error && <ErrorState message={timeline.error} onRetry={timeline.reload} />}
+      {!timeline.data && !timeline.error && <Loading what="the timeline" />}
       {timeline.data && timeline.data.length === 0 && <p className="muted">Nothing posted for this holding yet.</p>}
       {timeline.data && timeline.data.length > 0 && (
         <table className="compact">
@@ -359,7 +345,7 @@ function HoldingDetail({ api, holding }) {
                 <td>{TYPE_LABELS[i.type] ?? i.type}</td>
                 <td className="num">{i.kind === 'statement' ? <>ending {money(i.ending_capital, c)}</> : money(i.amount, c)}</td>
                 <td>
-                  <a href={`${api}/documents/${i.document_id}/file#page=${i.page}`} target="_blank" rel="noreferrer">
+                  <a href={fileUrl(i.document_id, i.page)} target="_blank" rel="noreferrer">
                     Document {i.document_id}, page {i.page}
                   </a>
                 </td>
@@ -372,24 +358,23 @@ function HoldingDetail({ api, holding }) {
   )
 }
 
-export function InvestorPage({ api, id }) {
-  const [asOf, setAsOf] = useState('')
+export function InvestorPage({ id, asOf }) {
   const [selected, setSelected] = useState(null)
-  const { data, error } = useApi(api, `/investors/${id}/summary${asOfQuery(asOf)}`)
-  if (error) return <p className="error">Could not load investor {id}: {error}</p>
-  if (!data) return <p>Loading…</p>
+  const q = useApi(`/investors/${id}/summary${asOfQuery(asOf)}`)
+  if (q.error) return <ErrorState message={q.error} onRetry={q.reload} />
+  if (!q.data) return <Loading what={`investor ${id}`} />
+  const data = q.data
   const holding = data.holdings.find((h) => h.holding_id === selected) ?? data.holdings[0]
   return (
     <>
       <p><a href="#/clients">← Clients</a></p>
       <h1>{data.investor.name}</h1>
       <p className="muted">Account {data.investor.account_number ?? '—'}</p>
-      <AsOfPicker asOf={asOf} setAsOf={setAsOf} />
       {Object.values(data.totals.by_currency).map((t) => (
         <div className="tiles" key={t.currency}><TotalsTiles totals={t} /></div>
       ))}
       <h2>Holdings</h2>
-      {data.holdings.length === 0 ? <p>No holdings.</p> : (
+      {data.holdings.length === 0 ? <Empty>This investor has no holdings yet.</Empty> : (
         <div className="cards">
           {data.holdings.map((h) => (
             <HoldingCard key={h.holding_id} h={h} selected={holding?.holding_id === h.holding_id}
@@ -397,7 +382,7 @@ export function InvestorPage({ api, id }) {
           ))}
         </div>
       )}
-      {holding && <HoldingDetail api={api} holding={holding} />}
+      {holding && <HoldingDetail holding={holding} />}
     </>
   )
 }

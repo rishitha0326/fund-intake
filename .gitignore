@@ -11,3 +11,5 @@ frontend/dist/
 .DS_Store
 *.bak
 storage/
+test-results/
+playwright-report/

@@ -110,8 +110,12 @@ def dashboard(as_of: date | None = None, db: Session = Depends(get_db)):
     drafts_t = db.scalar(select(func.count(Transaction.id)).where(Transaction.status == "draft"))
     drafts_s = db.scalar(select(func.count(Statement.id)).where(Statement.status == "draft"))
     posted = metrics.posted_row_count(db, as_of)
+    # Part 11: "Last updated" = the latest posted_at of any posted row (ignores as_of).
+    last_t = db.scalar(select(func.max(Transaction.posted_at)).where(Transaction.status == "posted"))
+    last_s = db.scalar(select(func.max(Statement.posted_at)).where(Statement.status == "posted"))
     return {
         "as_of": as_of,
+        "last_posted_at": max((t for t in (last_t, last_s) if t is not None), default=None),
         "empty": posted == 0,  # no posted rows yet (as of the date): show the empty state
         "posted_row_count": posted,
         "firm": _by_currency(firm.by_currency),

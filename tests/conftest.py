@@ -19,6 +19,15 @@ import io  # noqa: E402
 import pytest  # noqa: E402
 
 
+def pytest_ignore_collect(collection_path, config):
+    """The browser tests in tests/e2e start servers and run separately:
+    `pytest ../tests/e2e -q`. A plain `pytest ../tests -q` skips the folder."""
+    if collection_path.name == "e2e" and collection_path.is_dir():
+        if not any("e2e" in str(arg) for arg in config.args):
+            return True
+    return None
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "live: calls the real Claude API (skipped unless RUN_LIVE=1 and ANTHROPIC_API_KEY are set)"

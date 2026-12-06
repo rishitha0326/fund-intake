@@ -249,6 +249,7 @@ def approve_all(db: Session, doc: Document, reviewer: str, resolve_alerts: bool 
         now = _now()
         for alert in error_alerts(db, doc.id):
             alert.resolved_at = now
+            alert.resolved_by = reviewer
             resolved.append(alert.id)
         db.commit()
 

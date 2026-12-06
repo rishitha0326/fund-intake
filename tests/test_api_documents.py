@@ -128,14 +128,15 @@ def test_resolve_alert_removes_it_from_list(env, make_pdf):
     alert_id = upload(client, data).json()["alert_id"]
     assert [a["id"] for a in client.get("/alerts").json()] == [alert_id]
 
-    r = client.post(f"/alerts/{alert_id}/resolve")
+    r = client.post(f"/alerts/{alert_id}/resolve", headers={"X-Reviewer": "Alice"})
 
     assert r.status_code == 200
     assert r.json()["resolved_at"] is not None
+    assert r.json()["resolved_by"] == "Alice"
     with Session() as db:
         assert db.get(Alert, alert_id).resolved_at is not None
     assert client.get("/alerts").json() == []
-    assert client.post("/alerts/9999/resolve").status_code == 404
+    assert client.post("/alerts/9999/resolve", headers={"X-Reviewer": "Alice"}).status_code == 404
 
 
 def test_race_on_same_hash_leaves_one_row(env, make_pdf, monkeypatch):

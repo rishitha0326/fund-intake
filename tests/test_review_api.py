@@ -226,7 +226,7 @@ def test_9_approve_with_unresolved_error_alert_is_422(env):
     assert r.status_code == 422 and "error alert" in r.json()["detail"]
     assert txn(Session, call.id).status == "draft"
     # Resolving the alert unblocks it.
-    assert client.post(f"/alerts/{alert_id}/resolve").status_code == 200
+    assert client.post(f"/alerts/{alert_id}/resolve", headers=ALICE).status_code == 200
     assert client.post(f"/transactions/{call.id}/approve", headers=ALICE).status_code == 200
 
 

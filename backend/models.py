@@ -235,3 +235,5 @@ class Alert(Base):
     created_at = created_at_col()
     updated_at = updated_at_col()
     resolved_at = mapped_column(DateTime(timezone=True), nullable=True)
+    # Part 11: the reviewer who resolved it (X-Reviewer).
+    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)

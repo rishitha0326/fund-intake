@@ -1,64 +1,52 @@
-import { useEffect, useState } from 'react'
-import Review from './Review.jsx'
+import { useCallback, useEffect, useState } from 'react'
+import Alerts from './Alerts.jsx'
+import { money, useApi } from './api.js'
 import { Dashboard, FundPage, InvestorPage, InvestorTable } from './Dashboard.jsx'
+import Layout, { NAV } from './Layout.jsx'
+import Review from './Review.jsx'
+import { Async } from './ui.jsx'
+import Upload from './Upload.jsx'
 
-const API = 'http://127.0.0.1:8000'
+const PAGES = Object.fromEntries(NAV)
 
-const PAGES = {
-  dashboard: 'Dashboard',
-  upload: 'Upload',
-  funds: 'Funds',
-  clients: 'Clients',
-  review: 'Review',
-}
-
-// Routes: #/<page>, plus #/funds/:id and #/investors/:id (Part 10).
+// Routes: #/<page>, plus #/funds/:id, #/investors/:id (Part 10) and #/review/:id (Part 11).
 function currentRoute() {
   const parts = window.location.hash.replace(/^#\/?/, '').split('/')
-  if (parts[0] === 'funds' && /^\d+$/.test(parts[1] ?? '')) return { page: 'funds', fundId: parts[1] }
-  if (parts[0] === 'investors' && /^\d+$/.test(parts[1] ?? '')) return { page: 'clients', investorId: parts[1] }
+  const id = /^\d+$/.test(parts[1] ?? '') ? parts[1] : null
+  if (parts[0] === 'funds' && id) return { page: 'funds', fundId: id }
+  if (parts[0] === 'investors' && id) return { page: 'clients', investorId: id }
+  if (parts[0] === 'review') return { page: 'review', docId: id }
   return { page: PAGES[parts[0]] ? parts[0] : 'dashboard' }
 }
 
-function DataTable({ path, columns }) {
-  const [rows, setRows] = useState(null)
-  const [error, setError] = useState(null)
-
-  useEffect(() => {
-    fetch(`${API}${path}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setRows)
-      .catch((e) => setError(e.message))
-  }, [path])
-
-  if (error) return <p className="error">Could not load {path}: {error}</p>
-  if (!rows) return <p>Loading…</p>
-  if (rows.length === 0) return <p>No rows yet. Run the seed script.</p>
-
-  return (
-    <table>
-      <thead>
-        <tr>{columns.map(([, label]) => <th key={label}>{label}</th>)}</tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.id}>
-            {columns.map(([key]) => <td key={key}>{row[key] ?? '—'}</td>)}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
-
 function Funds() {
+  const q = useApi('/dashboard')
   return (
     <>
       <h1>Funds</h1>
-      <DataTable
-        path="/funds"
-        columns={[['id', 'ID'], ['name', 'Name'], ['aliases', 'Aliases'], ['commitment_currency', 'Currency']]}
-      />
+      <Async q={q} what="funds" empty="No funds yet. Run the seed script (cd backend && python seed.py)."
+        isEmpty={(d) => d.funds.length === 0}>
+        {(data) => (
+          <table data-testid="funds-table">
+            <thead>
+              <tr><th>Fund</th><th>Currency</th><th className="num">Holdings</th><th className="num">Commitment</th>
+                <th className="num">Called</th><th className="num">Distributed</th></tr>
+            </thead>
+            <tbody>
+              {data.funds.map((f) => (
+                <tr key={f.fund_id}>
+                  <td><a href={`#/funds/${f.fund_id}`}>{f.fund_name}</a></td>
+                  <td>{f.currency}</td>
+                  <td className="num">{f.holding_count}</td>
+                  <td className="num">{money(f.commitment, f.currency)}</td>
+                  <td className="num">{money(f.called, f.currency)}</td>
+                  <td className="num">{money(f.distributed, f.currency)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Async>
     </>
   )
 }
@@ -68,115 +56,14 @@ function Clients() {
     <>
       <h1>Clients</h1>
       <p className="muted">Totals across funds, posted rows only.</p>
-      <InvestorTable api={API} />
-      <h2>Holdings</h2>
-      <DataTable
-        path="/holdings"
-        columns={[['id', 'ID'], ['investor_name', 'Investor'], ['fund_name', 'Fund'], ['commitment_amount', 'Commitment']]}
-      />
-    </>
-  )
-}
-
-// SQLite timestamps come back without a zone; they are UTC.
-function utcDate(s) {
-  return new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : `${s}Z`)
-}
-
-function Upload() {
-  const [file, setFile] = useState(null)
-  const [result, setResult] = useState(null)
-  const [docs, setDocs] = useState([])
-  const [alerts, setAlerts] = useState([])
-  const [error, setError] = useState(null)
-
-  const refresh = () => {
-    Promise.all([fetch(`${API}/documents`), fetch(`${API}/alerts`)])
-      .then(async ([d, a]) => {
-        if (!d.ok || !a.ok) throw new Error(`HTTP ${d.status}/${a.status}`)
-        setDocs(await d.json())
-        setAlerts(await a.json())
-        setError(null)
-      })
-      .catch((e) => setError(e.message))
-  }
-
-  useEffect(refresh, [])
-
-  const onUpload = async (e) => {
-    e.preventDefault()
-    if (!file) return
-    const form = new FormData()
-    form.append('file', file)
-    try {
-      const r = await fetch(`${API}/documents`, { method: 'POST', body: form })
-      const body = await r.json()
-      if (r.status === 202) setResult(`Uploaded: ${body.filename} (processing in the background)`)
-      else if (r.status === 409)
-        setResult(`Duplicate: this file was already uploaded (existing document #${body.existing_document_id})`)
-      else if (r.status === 422) setResult(`Rejected: ${body.detail}`)
-      else setResult(`Unexpected response: HTTP ${r.status}`)
-    } catch (err) {
-      setResult(`Upload failed: ${err.message}`)
-    }
-    refresh()
-  }
-
-  const resolve = async (id) => {
-    await fetch(`${API}/alerts/${id}/resolve`, { method: 'POST' })
-    refresh()
-  }
-
-  return (
-    <>
-      <h1>Upload</h1>
-      <form onSubmit={onUpload}>
-        <input type="file" accept=".pdf" onChange={(e) => setFile(e.target.files[0] ?? null)} />{' '}
-        <button type="submit" disabled={!file}>Upload</button>
-      </form>
-      {result && <p>{result}</p>}
-      {error && <p className="error">Could not load: {error}</p>}
-
-      <h2>Documents</h2>
-      {docs.length === 0 ? (
-        <p>No documents yet.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr><th>ID</th><th>Filename</th><th>Status</th><th>Uploaded</th></tr>
-          </thead>
-          <tbody>
-            {docs.map((d) => (
-              <tr key={d.id}>
-                <td>{d.id}</td>
-                <td><a href={`${API}/documents/${d.id}/file`} target="_blank" rel="noreferrer">{d.filename}</a></td>
-                <td>{d.status}</td>
-                <td>{utcDate(d.created_at).toLocaleString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <h2>Unresolved alerts</h2>
-      {alerts.length === 0 ? (
-        <p>No unresolved alerts.</p>
-      ) : (
-        <ul>
-          {alerts.map((a) => (
-            <li key={a.id}>
-              [{a.severity}] {a.message}{' '}
-              <button onClick={() => resolve(a.id)}>Resolve</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <InvestorTable />
     </>
   )
 }
 
 export default function App() {
   const [route, setRoute] = useState(currentRoute())
+  const [asOf, setAsOf] = useState('')
   const { page } = route
 
   useEffect(() => {
@@ -185,24 +72,27 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  const navigate = useCallback((hash, replace = false) => {
+    if (replace) {
+      window.history.replaceState(null, '', hash)
+      setRoute(currentRoute())
+    } else {
+      window.location.hash = hash
+    }
+  }, [])
+
+  // The as-of picker appears on the dashboard, fund and investor pages.
+  const showAsOf = page === 'dashboard' || Boolean(route.fundId) || Boolean(route.investorId)
+
   return (
-    <div className="layout">
-      <nav>
-        <div className="brand">Fund Intake</div>
-        {Object.entries(PAGES).map(([key, label]) => (
-          <a key={key} href={`#/${key}`} className={page === key ? 'active' : ''}>
-            {label}
-          </a>
-        ))}
-      </nav>
-      <main>
-        {page === 'funds' && (route.fundId ? <FundPage key={route.fundId} api={API} id={route.fundId} /> : <Funds />)}
-        {page === 'clients' &&
-          (route.investorId ? <InvestorPage key={route.investorId} api={API} id={route.investorId} /> : <Clients />)}
-        {page === 'dashboard' && <Dashboard api={API} />}
-        {page === 'upload' && <Upload />}
-        {page === 'review' && <Review api={API} />}
-      </main>
-    </div>
+    <Layout page={page} showAsOf={showAsOf} asOf={asOf} setAsOf={setAsOf}>
+      {page === 'dashboard' && <Dashboard asOf={asOf} />}
+      {page === 'review' && <Review docId={route.docId} navigate={navigate} />}
+      {page === 'upload' && <Upload />}
+      {page === 'funds' && (route.fundId ? <FundPage key={route.fundId} id={route.fundId} asOf={asOf} /> : <Funds />)}
+      {page === 'clients' &&
+        (route.investorId ? <InvestorPage key={route.investorId} id={route.investorId} asOf={asOf} /> : <Clients />)}
+      {page === 'alerts' && <Alerts />}
+    </Layout>
   )
 }

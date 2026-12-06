@@ -151,3 +151,20 @@ Every row is `draft`, gets the document's holding_id (null when unmatched; alert
 - Endpoints (`backend/routers/dashboard.py`): `GET /dashboard?as_of=`, `GET /funds/{id}/summary`, `GET /investors/summary`, `GET /investors/{id}/summary`, `GET /holdings/{id}/timeline`, `GET /holdings/{id}/statements`. Invalid `as_of` is 422.
 - Frontend: `frontend/src/Dashboard.jsx` (Dashboard, Clients investor table, `#/funds/:id`, `#/investors/:id` with the ending-capital chart).
 - Tests: `tests/test_metrics.py` (scenarios A-F, hand-calculated literals), `tests/test_dashboard_api.py`, `tests/test_metrics_queries.py`; builders in `tests/metrics_helpers.py`.
+
+## UI integration and E2E (Part 11)
+- One API client (`frontend/src/api.js`): every request goes through `request()`, which sends `X-Reviewer` (localStorage `fundIntake.reviewer`) on writes and turns 400/404/409/422/5xx into one plain-words message. API base: `VITE_API_URL` (default `http://127.0.0.1:8000`). Shared states in `ui.jsx` (`Loading`, `Empty`, `ErrorState` with Retry, `Async`); shared layout in `Layout.jsx` (nav with Review badge = documents in `/review/queue`, top bar with reviewer name and the as-of picker on dashboard, fund and investor pages).
+- Pages: `Upload.jsx` (drag and drop, sequential uploads, polls `GET /documents/{id}` every 2 s, gives up after 60 s), `Review.jsx` (`#/review/:id`; `a` approve, `r` reject, `j`/`k` move; approve-all confirmation with row count and totals by currency; moves to the next document once the current one has no drafts), `Alerts.jsx` (filters, grouping over five per document, Show resolved), `Dashboard.jsx` ("Last updated" from `last_posted_at`).
+- Upload results: "Ready for review" when the finished document has drafts and no open alert; "Needs review" with the alert count otherwise; "Not imported" (rejected, reason from the alert); "Already uploaded" (409); 422 detail.
+- API: `GET /alerts?severity=&type=&document_id=&include_resolved=`; `POST /alerts/{id}/resolve` needs `X-Reviewer` (400 without) and stores `alerts.resolved_by` (migration f1a2b3c4d5e6, plain ADD COLUMN; approve-all with resolve_alerts sets it too); `GET /health` returns `{status, database, queue_depth}`; `GET /dashboard` adds `last_posted_at`; `GET /holdings` adds `currency`. CORS allows 5174 (vite preview for E2E).
+- Colors are CSS variables with a dark set (`prefers-color-scheme`); status color always comes with an icon and words.
+- E2E (`tests/e2e/`, pytest-playwright): `conftest.py` builds the frontend into a temp dir with `VITE_API_URL=http://127.0.0.1:8001`, serves it with `vite preview` on 5174, starts `serve_backend.py` on 8001 with a temp DB and storage (migrations + seed), and stops both at the end. No live model calls: classification uses `tests/fakes_llm.FakeLLM`, extraction replays `tests/cassettes`. Tests share one database in file order; `test_8` (empty state) is defined first. Every clicked or read element has a `data-testid`. A plain `pytest ../tests -q` skips `tests/e2e` (`pytest_ignore_collect` in tests/conftest.py).
+
+## Running the app
+Unset any `ANTHROPIC_API_KEY` in your shell first (it overrides backend/.env).
+- Backend: `cd backend && uvicorn main:app --reload` (port 8000; applies migrations on startup)
+- Frontend: `cd frontend && npm run dev` (port 5173)
+- Seed sample funds, investors and holdings: `cd backend && python seed.py`
+- Unit and API tests: `cd backend && pytest ../tests -q`
+- E2E tests (starts its own servers on 8001 and 5174; first time: `pip install -r requirements.txt && playwright install chromium`): `cd backend && pytest ../tests/e2e -q` (add `--headed` to watch, `E2E_SCREENSHOTS=1` to refresh docs/screenshots/)
+- Live tests (real API, costs a few cents, skipped by default): `cd backend && RUN_LIVE=1 pytest ../tests -m live -q`
