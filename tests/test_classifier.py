@@ -93,9 +93,10 @@ def test_1_capital_call_high_confidence_is_uploaded_without_alert(env, fake_llm)
     r = upload(client, make_capital_call_fixture())
 
     assert r.status_code == 201
-    assert r.json()["document_status"] == "uploaded"
+    # Classified "uploaded", then extracted and validated clean (Part 6) -> processing.
+    assert r.json()["document_status"] == "processing"
     doc = get_doc(Session, r.json()["id"])
-    assert (doc.status, doc.doc_type, doc.classification_confidence) == ("uploaded", "capital_call", 0.95)
+    assert (doc.status, doc.doc_type, doc.classification_confidence) == ("processing", "capital_call", 0.95)
     assert doc.classification_reason == "Requests contribution by due date."
     assert doc.classified_by_model == "claude-haiku-5-5"
     assert doc.classified_at is not None
@@ -112,7 +113,7 @@ def test_2_distribution_is_uploaded(env, fake_llm):
 
     assert r.status_code == 201
     doc = get_doc(Session, r.json()["id"])
-    assert (doc.status, doc.doc_type) == ("uploaded", "distribution")
+    assert (doc.status, doc.doc_type) == ("processing", "distribution")
     assert alerts_for(Session, doc.id) == []
 
 
@@ -266,7 +267,7 @@ def test_10_retry_reclassifies_needs_review_document(env, fake_llm):
 
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "uploaded"
+    assert body["status"] == "processing"  # reclassified, extracted, validated clean
     assert body["doc_type"] == "distribution"
     assert body["classification_confidence"] == 0.92
     doc = get_doc(Session, doc_id)
@@ -284,7 +285,7 @@ def test_retry_after_failed_classification(env, fake_llm):
 
     fake_llm.client = FakeClassifierClient("capital_call", 0.95)
     r = client.post(f"/documents/{doc_id}/classify")
-    assert r.json()["status"] == "uploaded"
+    assert r.json()["status"] == "processing"
     assert all(a.resolved_at is not None for a in alerts_for(Session, doc_id, "classification_failed"))
 
 

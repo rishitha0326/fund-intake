@@ -57,7 +57,7 @@ def test_upload_valid_pdf_creates_row_and_file(env, make_pdf):
     assert len(files_in(storage)) == 1
     with Session() as db:
         doc = db.get(Document, body["id"])
-        assert doc.status == "uploaded"
+        assert doc.status == "processing"  # classified, extracted, validated clean
         assert doc.storage_path == f"{body['sha256'][:2]}/{body['sha256']}.pdf"
 
 

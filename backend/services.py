@@ -1,4 +1,5 @@
-"""Document intake: validate, de-duplicate by SHA-256, store, record, classify, extract."""
+"""Document intake: validate, de-duplicate by SHA-256, store, record, classify, extract, validate fields."""
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,8 +16,9 @@ import storage
 from classifier import SUPPORTED_TYPES, ClassificationResult, classify_document, decide_status
 from extraction_text import PageText, extract_pages
 from models import Alert, Document, DocumentPage, Transaction
-from parse_extraction import flatten_for_storage
+from parse_extraction import flatten_for_storage, flatten_for_validation
 from uploads import validate_pdf
+from validation import ValidationReport, all_codes, validate_extraction
 
 log = logging.getLogger(__name__)
 
@@ -286,6 +288,7 @@ def extract_and_record(db: Session, doc: Document, pages: list[PageText], pdf_by
     except BaseException:
         db.rollback()
         raise
+    validate_and_record(db, doc)
     return True
 
 
@@ -314,7 +317,10 @@ def extract_existing_document(db: Session, doc: Document) -> bool:
     """POST /documents/{id}/extract. Returns False if skipped (already extracted for this prompt version)."""
     if _has_posted_transactions(db, doc):
         raise ExtractNotAllowed(f"Document {doc.id} has posted transactions and cannot be re-extracted.")
-    if doc.doc_type is None or doc.status in ("rejected", "processing"):
+    # doc_type is NULL until classification finishes, so this also refuses a
+    # document that is still being classified. status "processing" with a type
+    # means validated and waiting for matching (Part 6), which may be re-extracted.
+    if doc.doc_type is None or doc.status == "rejected":
         raise ExtractNotAllowed(
             f"Document {doc.id} has status {doc.status!r} and type {doc.doc_type!r}; "
             "only classified, supported documents can be extracted."
@@ -327,3 +333,57 @@ def extract_existing_document(db: Session, doc: Document) -> bool:
     )
     pages = [PageText(r.page_number, r.text, r.char_count, r.has_text) for r in rows]
     return extract_and_record(db, doc, pages, path.read_bytes())
+
+
+# ---- Validation (Part 6) -----------------------------------------------------
+
+class ValidateNotAllowed(Exception):
+    """The document's state does not allow validation."""
+
+
+def validation_alert_types() -> tuple[str, ...]:
+    return tuple(all_codes())
+
+
+def _alert_message(doc: Document, finding) -> str:
+    where = f"{finding.field}: " if finding.field else ""
+    return f"{doc.filename}: {where}{finding.message}"
+
+
+def validate_and_record(db: Session, doc: Document) -> ValidationReport:
+    """Validate the stored extraction and record the report, one alert per
+    finding and the new status in one transaction.
+
+    Open validation alerts from an earlier run are resolved first. Status is
+    needs_review on any error, otherwise processing (ready for matching). An
+    open classification or extraction alert keeps the document in needs_review:
+    a clean validation does not clear a review someone else asked for.
+    """
+    report = validate_extraction(
+        doc.doc_type, flatten_for_validation(json.loads(doc.extraction_json)), doc.page_count, config
+    )
+    now = datetime.now(timezone.utc)
+    try:
+        for alert in _open_alerts(db, doc, validation_alert_types()):
+            alert.resolved_at = now
+        doc.validation_json = json.dumps(report.to_dict())
+        doc.validated_at = now
+        for finding in report.findings:
+            db.add(Alert(type=finding.code, severity=finding.severity.value, document_id=doc.id,
+                         message=_alert_message(doc, finding)))
+        blocked = bool(_open_alerts(db, doc, CLASSIFICATION_ALERT_TYPES + EXTRACTION_ALERT_TYPES))
+        doc.status = "needs_review" if report.has_errors or blocked else "processing"
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return report
+
+
+def validate_existing_document(db: Session, doc: Document) -> ValidationReport:
+    """POST /documents/{id}/validate: rerun validation on the stored extraction."""
+    if _has_posted_transactions(db, doc):
+        raise ValidateNotAllowed(f"Document {doc.id} has posted transactions and cannot be revalidated.")
+    if doc.doc_type is None or doc.extraction_json is None:
+        raise ValidateNotAllowed(f"Document {doc.id} has no stored extraction to validate.")
+    return validate_and_record(db, doc)

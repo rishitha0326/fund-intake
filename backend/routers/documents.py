@@ -16,8 +16,10 @@ from services import (
     PdfTextError,
     ReclassifyNotAllowed,
     StoredFileMissing,
+    ValidateNotAllowed,
     extract_existing_document,
     reclassify_document,
+    validate_existing_document,
     register_document,
 )
 from uploads import ValidationError
@@ -42,6 +44,7 @@ def _doc_detail(d: Document) -> dict:
         "storage_path": d.storage_path,
         **_classification(d),
         **_extraction(d),
+        **_validation(d),
         "holding_id": d.holding_id,
         "fund_id": d.fund_id,
         "updated_at": d.updated_at,
@@ -63,6 +66,13 @@ def _extraction(d: Document) -> dict:
         "extraction_model": d.extraction_model,
         "extraction_prompt_version": d.extraction_prompt_version,
         "extracted_at": d.extracted_at,
+    }
+
+
+def _validation(d: Document) -> dict:
+    return {
+        "validation": json.loads(d.validation_json) if d.validation_json else None,
+        "validated_at": d.validated_at,
     }
 
 
@@ -139,6 +149,24 @@ def extract_existing(document_id: int, db: Session = Depends(get_db)):
     except StoredFileMissing as e:
         raise HTTPException(404, str(e))
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, "skipped": not ran, **_extraction(doc)}
+
+
+@router.post("/documents/{document_id}/validate")
+def validate_existing(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    try:
+        validate_existing_document(db, doc)
+    except ValidateNotAllowed as e:
+        raise HTTPException(409, str(e))
+    return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_validation(doc)}
+
+
+@router.get("/documents/{document_id}/validation")
+def get_validation(document_id: int, db: Session = Depends(get_db)):
+    doc = _get_or_404(db, Document, document_id)
+    if doc.validation_json is None:
+        raise HTTPException(404, f"Document {document_id} has not been validated")
+    return {"id": doc.id, "status": doc.status, **_validation(doc)}
 
 
 @router.get("/documents")

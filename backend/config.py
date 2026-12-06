@@ -30,3 +30,23 @@ EXTRACTION_MODEL = os.getenv("EXTRACTION_MODEL", "claude-sonnet-5-5")
 EXTRACTION_CLIENT_MODE = os.getenv("EXTRACTION_CLIENT_MODE", "replay")
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASSETTE_DIR = os.getenv("CASSETTE_DIR", os.path.join(_REPO_ROOT, "tests", "cassettes"))
+
+# ---- Validation (Part 6) --------------------------------------------------------
+# A non-null extracted value below this confidence gets a low_confidence_field warning.
+FIELD_CONFIDENCE_THRESHOLD = float(os.getenv("FIELD_CONFIDENCE_THRESHOLD", "0.85"))
+
+
+def _optional_date(name: str):
+    from datetime import date
+
+    raw = os.getenv(name)
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an ISO date (YYYY-MM-DD), got {raw!r}") from None
+
+
+# When set, validation uses this as "today" (future_date checks); otherwise the real date.
+TODAY_OVERRIDE = _optional_date("TODAY_OVERRIDE")

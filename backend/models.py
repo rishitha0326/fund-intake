@@ -114,6 +114,9 @@ class Document(Base):
     extraction_model: Mapped[str | None] = mapped_column(Text)
     extraction_prompt_version: Mapped[str | None] = mapped_column(Text)
     extracted_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
+    # Validation (Part 6). validation_json is ValidationReport.to_dict() as JSON text.
+    validation_json: Mapped[str | None] = mapped_column(Text)
+    validated_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
     created_at = created_at_col()
     updated_at = updated_at_col()
 

@@ -60,7 +60,7 @@ def test_upload_image_only_pdf_flags_pages(env):
     assert len(pages) == 2 and not any(p.has_text for p in pages)
     detail = client.get(f"/documents/{doc_id}").json()
     assert detail["has_text_pages"] == 0 and detail["total_pages"] == 2
-    assert detail["status"] == "uploaded"
+    assert detail["status"] == "processing"
 
 
 def test_pages_endpoint_hides_text_unless_asked(env):

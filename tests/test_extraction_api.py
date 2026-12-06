@@ -52,10 +52,10 @@ def alerts(Session, doc_id, type_):
 def test_uploaded_document_is_extracted_and_stored(env, fake_extraction):
     client, Session = env
     r = upload(client, make_capital_call_fixture())
-    assert r.status_code == 201 and r.json()["document_status"] == "uploaded"
+    assert r.status_code == 201 and r.json()["document_status"] == "processing"
     doc = get_doc(Session, r.json()["id"])
     stored = json.loads(doc.extraction_json)
-    assert stored["total_called_amount"]["value"] == "106250.00"
+    assert stored["total_called_amount"]["value"] == "100000.00"  # fakes.validation_clean_expected
     assert doc.extraction_model == "claude-sonnet-5-5"
     assert doc.extraction_prompt_version == EXTRACTION_PROMPT_VERSION
     assert doc.extracted_at is not None
@@ -73,8 +73,12 @@ def test_real_replay_client_extracts_golden_upload(env, fake_extraction):
     pdf, expected = GOLDEN_FIXTURES["capital_call_granite"]()
     r = upload(client, pdf)
     doc = get_doc(Session, r.json()["id"])
-    assert doc.status == "uploaded"
     assert json.loads(doc.extraction_json)["due_date"]["value"] == expected["fields"]["due_date"]
+    # The recorded total includes the fee (106,250), which Part 6's call_total_mismatch
+    # rule (capital_call lines only, 100,000) reports as an error. Known conflict,
+    # see docs/validation_rules.md; the golden file is not edited.
+    assert doc.status == "needs_review"
+    assert [a.severity for a in alerts(Session, doc.id, "call_total_mismatch")] == ["error"]
 
 
 def test_missing_cassette_keeps_document_for_review(env, fake_extraction):
@@ -118,7 +122,7 @@ def test_extract_endpoint_retries_and_restores_status(env, fake_extraction):
     r = client.post(f"/documents/{doc_id}/extract")
     assert r.status_code == 200
     body = r.json()
-    assert body["skipped"] is False and body["status"] == "uploaded"
+    assert body["skipped"] is False and body["status"] == "processing"
     assert body["extraction"]["round_number"]["value"] == 4
     [alert] = alerts(Session, doc_id, "extraction_failed")
     assert alert.resolved_at is not None
