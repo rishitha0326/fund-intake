@@ -88,7 +88,7 @@ Set in `backend/.env` (backend) or the shell.
 | `STORAGE_DIR` | Optional | `./storage` | Where uploaded PDFs are stored by hash. |
 | `CLASSIFICATION_THRESHOLD` | Optional | `0.8` | Below this classification confidence a document goes to review. |
 | `EXTRACTION_MODEL` | Optional | `claude-sonnet-5-5` | Field extraction model. |
-| `EXTRACTION_CLIENT_MODE` | Optional | `replay` | `replay` serves extraction from cassettes only; `record` calls the API and writes cassettes. |
+| `EXTRACTION_CLIENT_MODE` | Optional | `auto` | `auto` calls the API live when `ANTHROPIC_API_KEY` is set and replays cassettes otherwise; `live` always calls the API; `replay` serves cassettes only; `record` calls the API and writes cassettes. |
 | `CASSETTE_DIR` | Optional | `tests/cassettes` | Extraction cassettes. |
 | `FIELD_CONFIDENCE_THRESHOLD` | Optional | `0.85` | Below this a field gets a low-confidence warning. |
 | `TODAY_OVERRIDE` | Optional | none | ISO date used as "today" by validation. |

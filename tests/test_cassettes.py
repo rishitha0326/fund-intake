@@ -72,3 +72,21 @@ def test_no_cassette_in_repo_contains_a_key():
 def test_unknown_mode_rejected():
     with pytest.raises(ValueError):
         CassetteClient(None, "live", prompt_version="v1")
+
+
+def test_auto_mode_is_live_with_a_key_and_replay_without(monkeypatch, fake_extraction):
+    fake_extraction.use_real()
+    import config
+    import extractor
+    import llm
+
+    sentinel = object()
+    monkeypatch.setattr(llm, "get_client", lambda: sentinel)
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key")
+    assert extractor.get_extraction_client("auto") is sentinel
+    assert extractor.get_extraction_client("live") is sentinel
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", None)
+    client = extractor.get_extraction_client("auto")
+    assert isinstance(client, CassetteClient) and client.mode == "replay"
+    assert isinstance(extractor.get_extraction_client("replay"), CassetteClient)
+

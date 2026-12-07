@@ -204,8 +204,20 @@ def extract_document(doc_type: str, pages: list[PageText], pdf_bytes: bytes, cli
     raise ExtractionError(f"Extraction failed validation twice. Last error: {error[:MAX_ERROR_CHARS]}")
 
 
-def get_extraction_client(mode: str | None = None, cassette_dir: str | Path | None = None) -> CassetteClient:
-    """The client extraction uses in the app. Replay mode needs no API key."""
+def get_extraction_client(mode: str | None = None, cassette_dir: str | Path | None = None):
+    """The client extraction uses in the app.
+
+    auto (default): the real API when ANTHROPIC_API_KEY is set, otherwise cassette
+    replay, so a fresh document never needs a recorded cassette in a configured
+    install. live: always the real API (raises MissingAPIKeyError without a key).
+    replay: cassettes only, never the API (tests, scripts/validate_goldens.py).
+    record: real API plus cassette writes, needs RECORD_CASSETTES=1.
+    Live calls are not written to cassettes.
+    """
     mode = mode or config.EXTRACTION_CLIENT_MODE
+    if mode == "auto":
+        mode = "live" if config.ANTHROPIC_API_KEY else "replay"
+    if mode == "live":
+        return llm.get_client()
     real = llm.get_client() if mode == "record" else None
     return CassetteClient(real, mode, prompt_version=EXTRACTION_PROMPT_VERSION, cassette_dir=cassette_dir)

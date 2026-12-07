@@ -1,7 +1,7 @@
 """Distribution notice rules."""
 from __future__ import annotations
 
-from rules.common import E, W, cents, date_of, fmt, line_items, sum_cents
+from rules.common import E, W, is_cents, cents, date_of, fmt, line_items, sum_cents
 from validation import Finding, RuleConfig
 
 CODES = {
@@ -23,10 +23,18 @@ def run(extraction: dict, config: RuleConfig) -> list[Finding]:
     gross = cents(extraction, "gross_distribution_amount")
     net = cents(extraction, "net_distribution_amount")
     fee_sum = sum_cents(line_items(extraction, "fee"))  # 0 when there are no fee lines
-    if gross is not None and net is not None and fee_sum is not None and net != gross - fee_sum:
+    # Negative "other" items are deductions such as tax withholding. Positive ones are
+    # left out: the document does not say whether they are inside the gross.
+    others = [(i, li) for i, li in line_items(extraction, "other")
+              if is_cents(li.get("amount_cents")) and li["amount_cents"] < 0]
+    withheld = -sum(li["amount_cents"] for _, li in others)
+    if gross is not None and net is not None and fee_sum is not None and net != gross - fee_sum - withheld:
+        less = f" minus fees {fmt(fee_sum)}"
+        if withheld:
+            less += f" and other deductions {fmt(withheld)}"
         out.append(Finding("net_mismatch", E, "net_distribution_amount",
                            f"net_distribution_amount {fmt(net)} does not equal gross_distribution_amount "
-                           f"{fmt(gross)} minus fees {fmt(fee_sum)} ({fmt(gross - fee_sum)})."))
+                           f"{fmt(gross)}{less} ({fmt(gross - fee_sum - withheld)})."))
 
     roc = cents(extraction, "return_of_capital_amount")
     if roc is not None and gross is not None and roc > gross:

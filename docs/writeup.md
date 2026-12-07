@@ -13,7 +13,7 @@ The model extracts and code decides. Claude Haiku classifies the document. Claud
 - **Chat figures come from SQL, quotes from documents.** Every amount in a chat answer must equal a value returned by a database query in that turn. Document text can be quoted and cited, but it never supplies a number. This also blocks instructions hidden in a PDF.
 
 ## Results
-Test set: four synthetic golden PDFs (two capital calls, one distribution, one statement), and 24 chat questions on a fixture database, three of them with instructions planted in a document page. All runs were on 2026-12-06.
+The starter app and the real sample PDFs were not available, so every document used in testing was generated (reportlab), and the funds, investors and holdings in `seed.py` are placeholders. Test set: four synthetic golden PDFs (two capital calls, one distribution, one statement), and 24 chat questions on a fixture database, three of them with instructions planted in a document page. All runs were on 2026-12-06.
 
 Replayed (recorded responses, no API calls; Step 5, clean copy of the repository):
 - Unit and API tests: 465 passed, 0 failed, 5 skipped (the live tests). Browser tests: 13 passed. Frontend tests: 28 passed.
@@ -24,6 +24,8 @@ Live (real API; Step 6):
 - Live classifier tests: 4 passed. Each golden classified correctly at confidence 0.96 to 0.97.
 - Extraction recording: 100% of money fields, dates and text fields on all four goldens.
 - Chat eval: 24 of 24, 100% on all four scores; one answer needed the repair step and passed it.
+
+- New documents are extracted live: with `ANTHROPIC_API_KEY` set, extraction calls Claude Sonnet directly (cassettes are only for tests). A never-seen distribution notice with a different layout (day-month dates, "USD" amounts, a withholding line in parentheses) went from upload to drafts in one live run: classified at 0.97, every field correct, two correct drafts (gross 60,000.00 and return of capital 18,700.00), $0.018. It exposed one general gap, now fixed: a withholding deduction was flagged as a negative amount and broke the net check; negative "other" rows now count as deductions.
 
 Security review: 9 items checked. One failed and was fixed: 8 write endpoints did not require a reviewer name.
 
@@ -37,6 +39,8 @@ From the live runs, priced with the rates in config (checked 2026-12-06):
 The app now records these numbers for every upload and chat turn; `GET /usage/summary` reports them.
 
 ## What I would do next
+- Test on real documents: run the firm's own sample PDFs live and fix what they show. Until then, layouts beyond the generated ones are untested.
+- Add a roster import (JSON or CSV) for funds, investors and holdings, and a way to create a missing one from an unmatched alert. Today a reviewer's own funds and investors must be added to `seed.py`.
 - Add embeddings if the chat eval starts showing keyword misses on paraphrased questions.
 - Move background work to a real queue, so a restart does not interrupt processing.
 - Add sign-in, so the reviewer name is a verified identity and not a typed one.

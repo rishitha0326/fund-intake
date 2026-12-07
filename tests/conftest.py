@@ -99,14 +99,17 @@ def fake_extraction(request, monkeypatch):
     extractor.get_extraction_client returns fake_extraction.client (a
     FakeExtractionClient that returns the golden values for the requested type).
     Tests set fake_extraction.client to change that, or fake_extraction.use_real()
-    to go back to the real replay client.
+    to go back to the real client, in replay mode (never the API).
     """
     if request.node.get_closest_marker("live"):
         yield None
         return
+    import config
     import extractor
     from fakes import FakeExtractionClient
 
+    # The app default ("auto") goes live when backend/.env has a key; tests replay.
+    monkeypatch.setattr(config, "EXTRACTION_CLIENT_MODE", "replay")
     holder = type("FakeExtraction", (), {})()
     holder.client = FakeExtractionClient()
     real = extractor.get_extraction_client

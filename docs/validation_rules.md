@@ -9,7 +9,7 @@ Keep this table in sync with the `CODES` dicts in `backend/rules/*.py`. `tests/t
 | `missing_required_field` | error | all | fund_name, investor_name, account_number, currency, or a date or money field of the type is null or absent. |
 | `low_confidence_field` | warning | all | A non-null field (or line item amount) has confidence below `FIELD_CONFIDENCE_THRESHOLD` (default 0.85). |
 | `invalid_currency` | error | all | currency is not three uppercase letters. |
-| `negative_amount` | error | all | A money field or line item amount is below zero; fees and return of capital are stored as positive numbers. |
+| `negative_amount` | error | all | A money field or line item amount is below zero; fees and return of capital are stored as positive numbers. A negative `other` line item is a deduction (such as withholding) and is not flagged. |
 | `amount_precision` | error | all | A money value is not a whole number of cents (more than 2 decimal places, or not a number). |
 | `future_date` | error | all | notice_date or as_of_date is after `TODAY_OVERRIDE` or today's date (today passes); due and payment dates may be in the future. |
 | `unparseable_date` | error | all | A date is not an ISO `YYYY-MM-DD` string or date. |
@@ -20,7 +20,7 @@ Keep this table in sync with the `CODES` dicts in `backend/rules/*.py`. `tests/t
 | `commitment_exceeded` | warning | capital_call | total_called_amount is greater than commitment_amount. |
 | `zero_call` | warning | capital_call | total_called_amount is zero. |
 | `payment_before_notice` | error | distribution | payment_date is before notice_date. |
-| `net_mismatch` | error | distribution | net_distribution_amount does not equal gross_distribution_amount minus the fee line items (net must equal gross when there are none). |
+| `net_mismatch` | error | distribution | net_distribution_amount does not equal gross_distribution_amount minus the fee line items and minus any negative `other` line items such as withholding (net must equal gross when there are none). |
 | `return_of_capital_exceeds_gross` | error | distribution | return_of_capital_amount is greater than gross_distribution_amount. |
 | `return_of_capital_mismatch` | warning | distribution | return_of_capital_amount does not equal the sum of `return_of_capital` line items, when such items exist. |
 | `contributions_exceed_commitment` | warning | capital_account_statement | contributions_to_date is greater than commitment_amount. |

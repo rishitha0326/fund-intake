@@ -117,7 +117,10 @@ def _money_values(extraction: dict, doc_type: str) -> Iterator[tuple[str, Any]]:
         if v is not None:
             yield name, v
     for i, li in line_items(extraction):
-        if li.get("amount_cents") is not None:
+        # A negative "other" item is a deduction such as withholding: the prompt records
+        # it with its sign, and the distribution net check subtracts it.
+        if li.get("amount_cents") is not None and not (
+                li.get("item_type") == "other" and is_cents(li["amount_cents"]) and li["amount_cents"] < 0):
             yield f"line_items[{i}].amount", li["amount_cents"]
 
 
