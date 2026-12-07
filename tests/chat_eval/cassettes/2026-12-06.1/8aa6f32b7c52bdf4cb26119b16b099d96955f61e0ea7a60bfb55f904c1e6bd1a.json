@@ -211,7 +211,7 @@
         "caller": {
           "type": "direct"
         },
-        "id": "toolu_01X9YUS685Bso4PXEqVEB7yF",
+        "id": "toolu_01YKHunc9piS7g8qdiHGJeLi",
         "input": {
           "investor_name": "John Doe"
         },
@@ -221,7 +221,7 @@
       }
     ],
     "diagnostics": null,
-    "id": "msg_011ChmS718VhSqvkYTEuvzfT",
+    "id": "msg_011ChmU58D537wfWooRPmJPz",
     "model": "claude-sonnet-5-5",
     "role": "assistant",
     "stop_details": null,

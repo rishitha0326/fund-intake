@@ -211,7 +211,7 @@
         "caller": {
           "type": "direct"
         },
-        "id": "toolu_01JmquPEiHVPyDBKeYdu5QEM",
+        "id": "toolu_01M9Htt5Nn8PBbAJLTvxcnNM",
         "input": {
           "investor_name": "Kestrel Holdings"
         },
@@ -221,7 +221,7 @@
       }
     ],
     "diagnostics": null,
-    "id": "msg_011ChmSBxoz7uinZjgJmug6L",
+    "id": "msg_011ChmU9qW84T24FB24x11Vc",
     "model": "claude-sonnet-5-5",
     "role": "assistant",
     "stop_details": null,

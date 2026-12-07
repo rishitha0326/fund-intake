@@ -377,7 +377,7 @@
         "caller": {
           "type": "direct"
         },
-        "id": "toolu_01EgN37F7shrBcaGg1atUDCz",
+        "id": "toolu_01WywTQg2WDHdGEEeaNu6ftn",
         "input": {
           "account_number": {
             "confidence": 0.98,
@@ -392,25 +392,25 @@
             "value": "1000000.00"
           },
           "currency": {
-            "confidence": 0.98,
+            "confidence": 0.97,
             "page": 1,
             "quote": "Description Amount (USD)",
             "value": "USD"
           },
           "due_date": {
-            "confidence": 0.99,
+            "confidence": 0.98,
             "page": 1,
             "quote": "Your contribution is due on or before December 1, 2026.",
             "value": "2026-12-01"
           },
           "fund_name": {
-            "confidence": 0.99,
+            "confidence": 0.98,
             "page": 1,
             "quote": "Granite Peak Capital Partners III, L.P.",
             "value": "Granite Peak Capital Partners III, L.P."
           },
           "investor_name": {
-            "confidence": 0.99,
+            "confidence": 0.98,
             "page": 1,
             "quote": "To: Alder Family Trust",
             "value": "Alder Family Trust"
@@ -418,7 +418,7 @@
           "line_items": [
             {
               "amount": {
-                "confidence": 0.99,
+                "confidence": 0.98,
                 "page": 1,
                 "quote": "Capital Call for Investments (10.00% of Commitment) $100,000.00",
                 "value": "100000.00"
@@ -429,7 +429,7 @@
             },
             {
               "amount": {
-                "confidence": 0.99,
+                "confidence": 0.98,
                 "page": 1,
                 "quote": "Management Fee (Q4 2026) $6,250.00",
                 "value": "6250.00"
@@ -440,19 +440,19 @@
             }
           ],
           "notice_date": {
-            "confidence": 0.99,
+            "confidence": 0.98,
             "page": 1,
             "quote": "Notice Date: November 14, 2026",
             "value": "2026-11-14"
           },
           "round_number": {
-            "confidence": 0.99,
+            "confidence": 0.98,
             "page": 1,
             "quote": "CAPITAL CALL NOTICE No. 4",
             "value": 4
           },
           "total_called_amount": {
-            "confidence": 0.99,
+            "confidence": 0.98,
             "page": 1,
             "quote": "Total Amount Due $106,250.00",
             "value": "106250.00"
@@ -464,7 +464,7 @@
       }
     ],
     "diagnostics": null,
-    "id": "msg_011ChmFjhVbUsZhrcMXJFpEh",
+    "id": "msg_011ChmU2qHHKhBBZwfqyHiAA",
     "model": "claude-sonnet-5-5",
     "role": "assistant",
     "stop_details": null,

@@ -280,7 +280,7 @@
         "caller": {
           "type": "direct"
         },
-        "id": "toolu_01CzQxPGn4NVH8ckerPYci7r",
+        "id": "toolu_01SJ9Dc962agYZiS6teMZibB",
         "input": {
           "account_number": {
             "confidence": 0.98,
@@ -301,7 +301,7 @@
             "value": "1000000.00"
           },
           "contributions_to_date": {
-            "confidence": 0.96,
+            "confidence": 0.95,
             "page": 1,
             "quote": "Contributions $50,000.00 $400,000.00",
             "value": "400000.00"
@@ -313,7 +313,7 @@
             "value": "USD"
           },
           "distributions_to_date": {
-            "confidence": 0.96,
+            "confidence": 0.95,
             "page": 1,
             "quote": "Distributions $25,000.00 $135,000.00",
             "value": "135000.00"
@@ -343,7 +343,7 @@
       }
     ],
     "diagnostics": null,
-    "id": "msg_011ChmFkqLuUmkT9NwdV7RH5",
+    "id": "msg_011ChmU3zb9kiyTzUeNgJbuD",
     "model": "claude-sonnet-5-5",
     "role": "assistant",
     "stop_details": null,
