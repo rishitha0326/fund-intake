@@ -203,3 +203,13 @@ Unset any `ANTHROPIC_API_KEY` in your shell first (it overrides backend/.env).
 - E2E tests (starts its own servers on 8001 and 5174; first time: `pip install -r requirements.txt && playwright install chromium`): `cd backend && pytest ../tests/e2e -q` (add `--headed` to watch, `E2E_SCREENSHOTS=1` to refresh docs/screenshots/)
 - Live tests (real API, costs a few cents, skipped by default): `cd backend && RUN_LIVE=1 pytest ../tests -m live -q`
 - Chat eval: replay `cd backend && python ../tests/chat_eval/run_eval.py`; live recording costs money: `cd backend && RECORD_CASSETTES=1 python ../tests/chat_eval/run_eval.py --live`
+
+## Hardening and cost reporting (Part 15)
+- Usage: `usage.UsageRecorder` wraps the classify and extract clients and appends one entry per model call to `documents.model_usage_json` (migration 5a9e3c7b1d20; step classify/extract/extract_repair, model, tokens, latency_ms, replayed, at; never content). `GET /usage/pipeline?since=`, `GET /usage/summary?since=` (pipeline and chat side by side), `GET /chat/usage` unchanged. Prices: `config.MODEL_PRICES_USD_PER_MTOK`, checked 2026-12-06.
+- Every model call: `config.MODEL_TIMEOUT_SECONDS` (60) and one retry after 2 s on connection errors, timeouts, 429 and 5xx (`llm.call_with_retry`; SDK retries off; the chat loop retries itself, so its client has `retry_once=False`).
+- Startup (`main.recover_interrupted`): documents in uploaded/processing, unfinished, created over 10 minutes ago go to `needs_review` with `pipeline_error` "Interrupted before finishing. Reprocess to retry." and a `pipeline_interrupted` alert. `scripts/find_stuck.py` lists them without changing anything.
+- Every write endpoint needs X-Reviewer (`routers/deps.py`: `Reviewer` or `dependencies=RequireReviewer`); `scripts/check_write_endpoints.py` fails on a missing one. Test clients send `X-Reviewer: tester` by default; use `conftest.without_reviewer(client)` to test the 400. The Upload page asks for the name first.
+- Unhandled errors return `{"detail": "Internal server error"}` (500) only. Uploads with a Content-Length over the limit get 413 before the body is read. CORS origins come from `CORS_ORIGINS`.
+- Backup and restore: `scripts/backup.py` (SQLite backup API plus storage, `backups/<timestamp>/` with manifest), `scripts/restore.py` (refuses an existing database without `--force`, checks counts and hashes).
+- Docs: README.md, docs/writeup.md, docs/known-limits.md. Tests: `tests/test_hardening.py`, `tests/test_backup_restore.py`.
+- Frontend tests use Vitest 4 (installed with npm 11; npm 10.9.2 hits an arborist bug).
