@@ -113,3 +113,18 @@ def test_live_eval_records_cassettes(tmp_path):
     report = eval_module.run_eval("live", workdir=tmp_path, save=True)
     print("\n" + report.table())
     assert report.summary()["scored"] == 24
+
+
+@pytest.mark.parametrize("answer", [
+    "Bluewater Opportunity Fund VII isn't in the records, so I can't give John Doe's called capital for it.",
+    "\"Kestrel Holdings\" isn’t in the records as an investor or a fund.",
+    "That fund is not in the records.",
+    "I couldn't find an investor by that name.",
+])
+def test_refusal_phrasings_recognized(answer):
+    # The first two are the live answers the earlier pattern missed (contractions).
+    assert eval_module.REFUSAL_RE.search(answer)
+
+
+def test_refusal_pattern_ignores_real_answers():
+    assert not eval_module.REFUSAL_RE.search("John Doe's called capital is USD 55000.00 [doc:5 p.1].")

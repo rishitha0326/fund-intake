@@ -51,8 +51,8 @@ from models import ChatEvalRun, ChatMessage, ChatSession  # noqa: E402
 CASES_PATH = HERE / "cases.json"
 AMOUNT_THRESHOLD = 0.90
 REFUSAL_RE = re.compile(
-    r"not (?:in|found in|present in|part of) (?:the|our|your)? ?records|no (?:records?|matching|such|investor|fund)\b"
-    r"|(?:could not|couldn't|cannot|can't|did not|didn't) find|not found|does not appear|doesn't appear"
+    r"(?:not|n['’]t) (?:in|found in|present in|part of) (?:the|our|your)? ?records|no (?:records?|matching|such|investor|fund)\b"
+    r"|(?:could not|couldn['’]t|cannot|can['’]t|did not|didn['’]t) find|not found|does not appear|doesn['’]t appear"
     r"|no (?:fund|investor) (?:named|called)|is not (?:a )?(?:known|recorded)|unknown (?:fund|investor)",
     re.IGNORECASE)
 
