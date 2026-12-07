@@ -182,12 +182,24 @@ Every row is `draft`, gets the document's holding_id (null when unmatched; alert
 - Eval: `tests/chat_eval/` (24 cases in `cases.json`, fixture database in `setup.py`, `run_eval.py`). Replay (no API): `cd backend && python ../tests/chat_eval/run_eval.py`; scoring dry run: `--fake`. Pass: 100% behavior, 100% grounding, at least 90% amounts. pytest skips the replay eval with a reason until cassettes exist.
 - Live eval (real API, costs money; refused unless RECORD_CASSETTES=1; never run automatically): `cd backend && RECORD_CASSETTES=1 python ../tests/chat_eval/run_eval.py --live` (or `RUN_LIVE=1 RECORD_CASSETTES=1 pytest ../tests/chat_eval -m live -q`). Run it once after the first successful Part 4 and Part 5 live checks, then commit `tests/chat_eval/cassettes/<CHAT_PROMPT_VERSION>/`.
 
+## Chat UI (Part 14)
+- Frontend only; follows the Part 13 contract in docs/chat.md (docs/build/api-contract-chat.md does not exist). `#/chat`, "Chat" in the left nav.
+- Files: `frontend/src/Chat.jsx` (page, session list, composer, throttled screen-reader announcements), `frontend/src/chat/stream.js` (fetch + streamed body reader for `POST /chat/sessions/{id}/messages?stream=true`, never EventSource; tool labels; outcomes done/error/full/lost/unreachable/aborted), `frontend/src/chat/sse.js` (SSE parser, any chunking), `frontend/src/chat/render.jsx` (plain-text renderer: line breaks, "- " bullets, `[doc:ID p.N]` chips; no dangerouslySetInnerHTML).
+- Chips link to `API + /documents/{id}/file#page=N` in a new tab, labeled `<doc type> · p.N` (filename in the tooltip and aria-label, from `GET /documents/{id}`; the done event's citations carry no filename). A citation not in the done event's list shows "Source p.N ⚠ unverified".
+- Grounding banner ("Warning: Some figures ...") when grounding is repaired, unverified, or failed (not for model_error, refused, cap_reached).
+- A stream that ends without `done` or `error` is a lost connection: message shown, text kept in the input, never resent. 409 on send or 100 user turns in history disables the input ("This chat is full. Start a new chat to keep going.").
+- localStorage holds only `fundIntake.reviewer` and `fundIntake.chatSession` (last selected session id). There is no `GET /chat/sessions` list endpoint, so the session list shows the sessions opened or created in this tab plus the restored last one.
+- Unit tests (Vitest 3 + React Testing Library, jsdom): `cd frontend && npm test`. Vitest 3 bundles its own Vite, so vite.config.js sets `esbuild.jsx: 'automatic'` for tests.
+- E2E (Part 11 harness; serve_backend.py swaps the chat model for `tests/fakes_chat.SearchAndCiteChatClient`, everything else real): `cd backend && pytest ../tests/e2e/test_chat_ui.py -q`. conftest runs test_chat_ui after test_full_flow; run alone, test 9 uploads the Granite capital call first.
+- Narrow screens (<= 720 px): the left nav becomes a top strip and the chat session list moves behind a "☰ Chats" button.
+
 ## Running the app
 Unset any `ANTHROPIC_API_KEY` in your shell first (it overrides backend/.env).
 - Backend: `cd backend && uvicorn main:app --reload` (port 8000; applies migrations on startup)
 - Frontend: `cd frontend && npm run dev` (port 5173)
 - Seed sample funds, investors and holdings: `cd backend && python seed.py`
 - Unit and API tests: `cd backend && pytest ../tests -q`
+- Frontend unit tests: `cd frontend && npm test`
 - E2E tests (starts its own servers on 8001 and 5174; first time: `pip install -r requirements.txt && playwright install chromium`): `cd backend && pytest ../tests/e2e -q` (add `--headed` to watch, `E2E_SCREENSHOTS=1` to refresh docs/screenshots/)
 - Live tests (real API, costs a few cents, skipped by default): `cd backend && RUN_LIVE=1 pytest ../tests -m live -q`
 - Chat eval: replay `cd backend && python ../tests/chat_eval/run_eval.py`; live recording costs money: `cd backend && RECORD_CASSETTES=1 python ../tests/chat_eval/run_eval.py --live`

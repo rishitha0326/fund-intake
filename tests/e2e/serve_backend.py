@@ -12,6 +12,9 @@ backend/app.db or ./storage). This script:
   classification call for the generated fixtures (unsupported for anything else);
 - leaves extraction on the normal cassette replay client (tests/cassettes), so
   the Sonnet extraction responses are the real recorded ones;
+- replaces agent.client.get_chat_client with tests/fakes_chat.SearchAndCiteChatClient
+  (Part 14): the chat endpoints, tools, grounding and SSE are real, the model is a
+  fake that searches documents and cites the first page found;
 - runs the migrations (alembic upgrade head) and the seed, then serves uvicorn.
 """
 import os
@@ -35,6 +38,12 @@ from fakes_llm import FakeLLM  # noqa: E402
 
 _fake = FakeLLM()
 llm.get_client = lambda: _fake
+
+from agent import client as chat_client  # noqa: E402
+from fakes_chat import SearchAndCiteChatClient  # noqa: E402
+
+_chat = SearchAndCiteChatClient()
+chat_client.get_chat_client = lambda *a, **k: _chat
 
 import uvicorn  # noqa: E402
 

@@ -50,3 +50,43 @@ class ForeverToolClient(ScriptedChatClient):
     def create_message(self, **params):
         self.calls.append(copy.deepcopy(params))
         return tool_use(("resolve_date", {"expression": "last week"}))
+
+
+class SearchAndCiteChatClient:
+    """Fake model for the E2E chat UI tests (Part 14): no network, real tools.
+
+    First call: asks for search_documents("capital"). Next call: answers from the
+    tool result, citing the first source page it returned ([doc:ID p.N]), with no
+    amounts, so the real grounding check passes. With no source it says so. A
+    repair call (tool_choice none) answers without citations.
+    """
+
+    QUERY = "capital"
+
+    def __init__(self):
+        self.calls = 0
+
+    def create_message(self, **params):
+        import json
+
+        self.calls += 1
+        messages = params.get("messages") or []
+        last = messages[-1] if messages else {}
+        content = last.get("content")
+        results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] \
+            if isinstance(content, list) else []
+        if (params.get("tool_choice") or {}).get("type") == "none":
+            return text("I could not verify a source for that question.")
+        if not results:
+            return tool_use(("search_documents", {"query": self.QUERY}))
+        try:
+            payload = json.loads(results[0].get("content") or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        sources = payload.get("source") or []
+        if not sources:
+            return text("I could not find a matching document in the records.")
+        first = sources[0]
+        return text(f"The capital call notice is on page {first['page']} of document {first['document_id']} "
+                    f"[doc:{first['document_id']} p.{first['page']}].\n"
+                    f"- Found by searching documents for \"{self.QUERY}\".")

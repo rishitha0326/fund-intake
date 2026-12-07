@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import Alerts from './Alerts.jsx'
+import Chat from './Chat.jsx'
 import { money, useApi } from './api.js'
 import { Dashboard, FundPage, InvestorPage, InvestorTable } from './Dashboard.jsx'
 import Layout, { NAV } from './Layout.jsx'
@@ -93,6 +94,7 @@ export default function App() {
       {page === 'clients' &&
         (route.investorId ? <InvestorPage key={route.investorId} id={route.investorId} asOf={asOf} /> : <Clients />)}
       {page === 'alerts' && <Alerts />}
+      {page === 'chat' && <Chat />}
     </Layout>
   )
 }

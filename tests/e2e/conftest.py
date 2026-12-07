@@ -192,3 +192,10 @@ def screenshots(request, servers, browser):
     page.get_by_test_id("alerts-table").wait_for()
     page.screenshot(path=str(out / "alerts-dark.png"), full_page=True)
     dark.close()
+
+
+def pytest_collection_modifyitems(session, config, items):
+    """The chat UI tests (Part 14) run after the Part 11 flow, which needs the
+    fresh database for its empty-state test and uploads the goldens itself.
+    Run alone, test_chat_ui uploads one golden first."""
+    items.sort(key=lambda item: item.fspath.basename == "test_chat_ui.py")

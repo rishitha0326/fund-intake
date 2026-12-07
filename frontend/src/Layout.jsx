@@ -10,6 +10,7 @@ export const NAV = [
   ['funds', 'Funds'],
   ['clients', 'Clients'],
   ['alerts', 'Alerts'],
+  ['chat', 'Chat'],
 ]
 
 function useReviewCount() {
