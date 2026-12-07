@@ -33,6 +33,8 @@ def _queue_entry(db: Session, doc: Document) -> dict:
     open_alerts = db.scalar(select(func.count(Alert.id)).where(
         Alert.document_id == doc.id, Alert.resolved_at.is_(None)))
     errors = len(review.error_alerts(db, doc.id))
+    alert_types = sorted(set(db.scalars(select(Alert.type).where(
+        Alert.document_id == doc.id, Alert.resolved_at.is_(None)))))
     unassigned = db.scalar(select(func.count(Transaction.id)).where(
         Transaction.document_id == doc.id, Transaction.status == "draft", Transaction.holding_id.is_(None))) + \
         db.scalar(select(func.count(Statement.id)).where(
@@ -45,6 +47,13 @@ def _queue_entry(db: Session, doc: Document) -> dict:
         # Approve-all would post every draft: there is at least one, none lacks a
         # holding, and no error alert is open.
         "can_approve_all": (drafts_t + drafts_s) > 0 and errors == 0 and unassigned == 0,
+        # Read-only context for the Review page's next-action line (UX pass, after Part 16).
+        "unassigned_draft_count": unassigned,
+        "open_alert_types": alert_types,
+        "pipeline_step": doc.pipeline_step,
+        "pipeline_error": doc.pipeline_error,
+        "pipeline_stop_reason": doc.pipeline_stop_reason,
+        "pipeline_finished_at": doc.pipeline_finished_at,
     }
 
 
@@ -75,8 +84,6 @@ def document_review(document_id: int, db: Session = Depends(get_db)):
         "fund_id": doc.fund_id,
         "holding_id": doc.holding_id,
         "round_id": doc.round_id,
-        "pipeline_step": doc.pipeline_step,
-        "pipeline_stop_reason": doc.pipeline_stop_reason,
         "transactions": [_transaction(t) for t in txns],
         "statements": [_statement(s) for s in stmts],
         "alerts": [_alert(a) for a in alerts],

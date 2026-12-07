@@ -213,3 +213,9 @@ Unset any `ANTHROPIC_API_KEY` in your shell first (it overrides backend/.env).
 - Backup and restore: `scripts/backup.py` (SQLite backup API plus storage, `backups/<timestamp>/` with manifest), `scripts/restore.py` (refuses an existing database without `--force`, checks counts and hashes).
 - Docs: README.md, docs/writeup.md, docs/known-limits.md. Tests: `tests/test_hardening.py`, `tests/test_backup_restore.py`.
 - Frontend tests use Vitest 4 (installed with npm 11; npm 10.9.2 hits an arborist bug).
+
+## Review page UX (after Part 16)
+- Wording lives in `frontend/src/review/status.js` (pure, tested in `src/Review.test.jsx`): `plainAlertMessage` (no API paths, step names in words, no match scores or candidate lists), `stepLabel`, `nextAction` (one next-step sentence per document), `queueGroup` (`action` = drafts with alerts or no holding, `ready` = `can_approve_all`, `blocked` = no drafts), `docSteps` (uploaded to posted), `docSummary`. Stored alert messages are unchanged; only the UI rewrites them.
+- Review page: queue grouped (Needs your action, Ready to approve, Blocked) with search and filter; Reprocess button (`review-reprocess`, `empty-reprocess`) polls `GET /documents/{id}` until `pipeline_finished_at`; per-alert Resolve; empty state offers Reprocess, View alerts, Upload a corrected file; step indicator (`doc-steps`); summary header (`doc-summary`); PDF and drafts side by side with a draggable, keyboard-resizable divider (`pdf-resizer`, 25-75%) or stacked, list can be hidden.
+- Backend (read-only additions): `/review/queue` entries and `/documents/{id}/review` add `open_alert_types`, `unassigned_draft_count`, `pipeline_step`, `pipeline_error`, `pipeline_stop_reason`, `pipeline_finished_at`.
+- Backend fix: any finished, stopped or failed pipeline run resolves an open `pipeline_interrupted` alert (`pipeline.RUN_ALERT_TYPES`), so "Reprocess to retry" really clears the blocker (`tests/test_hardening.py`).

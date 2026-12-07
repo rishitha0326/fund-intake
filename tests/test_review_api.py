@@ -413,6 +413,26 @@ def test_18_queue_lists_documents_with_drafts_only(env):
     assert {d["id"]: d for d in client.get("/review/queue").json()}[waiting]["can_approve_all"] is False
 
 
+def test_queue_entry_carries_next_action_context(env):
+    """Read-only fields the Review page uses for its next-action line and grouping."""
+    client, Session = env
+    waiting, _, _ = granite_call(env)
+    entry = {d["id"]: d for d in client.get("/review/queue").json()}[waiting]
+    assert entry["open_alert_types"] == []
+    assert entry["unassigned_draft_count"] == 0
+    assert entry["pipeline_step"] == "finish"
+    assert entry["pipeline_error"] is None and entry["pipeline_stop_reason"] is None
+    assert entry["pipeline_finished_at"] is not None
+
+    add_error_alert(Session, waiting)
+    add_error_alert(Session, waiting)
+    entry = {d["id"]: d for d in client.get("/review/queue").json()}[waiting]
+    assert entry["open_alert_types"] == ["identity_conflict"]  # distinct, sorted
+    detail = client.get(f"/documents/{waiting}/review").json()
+    assert detail["open_alert_types"] == ["identity_conflict"]
+    assert detail["pipeline_step"] == "finish" and "pipeline_error" in detail
+
+
 # ---- Read endpoints --------------------------------------------------------------
 
 def test_document_review_and_transaction_filters(env):

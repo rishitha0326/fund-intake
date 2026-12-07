@@ -161,6 +161,7 @@ export const ALERT_LABELS = {
   round_unmatched: 'Round missing',
   round_conflict: 'Round date conflict',
   pipeline_error: 'Processing error',
+  pipeline_interrupted: 'Processing interrupted',
   draft_not_created: 'Row could not be drafted',
   low_confidence_field: 'Low-confidence field',
   future_date: 'Date in the future',

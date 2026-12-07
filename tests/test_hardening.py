@@ -292,6 +292,29 @@ def test_startup_marks_interrupted_documents(env, monkeypatch):
         assert db.get(Document, recent).status == "uploaded"
 
 
+def test_reprocess_after_interruption_resolves_the_interrupted_alert(env, monkeypatch):
+    """Review UX pass: "Reprocess to retry" must actually clear the blocker. A finished
+    rerun resolves the pipeline_interrupted error, so the drafts can be approved."""
+    import main
+    from recovery import _utc_naive
+    client, Session = env
+    doc_id = upload_golden(client, "capital_call_granite")
+    with Session() as db:  # simulate a server stop mid-run
+        doc = db.get(Document, doc_id)
+        doc.status, doc.pipeline_step, doc.pipeline_finished_at = "processing", "extract_fields", None
+        doc.created_at = _utc_naive(datetime.now(timezone.utc)) - timedelta(minutes=30)
+        db.commit()
+    monkeypatch.setattr(main, "SessionLocal", Session)
+    assert main.recover_interrupted() == [doc_id]
+    assert [a["type"] for a in client.get(f"/alerts?document_id={doc_id}").json()] == ["pipeline_interrupted"]
+
+    assert client.post(f"/documents/{doc_id}/reprocess").status_code == 202
+    assert client.get(f"/alerts?document_id={doc_id}").json() == []
+    review = client.get(f"/documents/{doc_id}/review").json()
+    assert review["pipeline_error"] is None and review["can_approve_all"] is True
+    assert client.post(f"/documents/{doc_id}/approve-all").json()["document_status"] == "completed"
+
+
 def test_startup_runs_on_app_start(env, monkeypatch):
     import main
     calls = []

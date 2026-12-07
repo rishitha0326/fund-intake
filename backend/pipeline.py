@@ -45,6 +45,10 @@ log = logging.getLogger(__name__)
 STEPS = ("extract_text", "classify", "extract_fields", "validate", "match", "index", "create_drafts", "finish")
 PIPELINE_ALERT_TYPES = ("pipeline_error", "draft_not_created")
 MAX_ERROR_CHARS = 500
+# Alerts about a run itself. Any later run that ends (finished, stopped or failed)
+# supersedes them, so an interrupted document that is reprocessed is not left with
+# a stale pipeline_interrupted error blocking approval.
+RUN_ALERT_TYPES = ("pipeline_error", "pipeline_interrupted")
 
 
 class Stop(Exception):
@@ -193,7 +197,7 @@ def step_create_drafts(db: Session, doc: Document) -> None:
 
 def step_finish(db: Session, doc: Document) -> None:
     now = _now()
-    services._reconcile_alerts(db, doc, ("pipeline_error",), [], now)
+    services._reconcile_alerts(db, doc, RUN_ALERT_TYPES, [], now)
     doc.status = "needs_review"  # drafts wait for a reviewer; nothing posts here
     doc.pipeline_error = None
     doc.pipeline_stop_reason = None
@@ -224,7 +228,7 @@ def _record_stop(db: Session, doc: Document, reason: str) -> None:
     now = _now()
     if services.review_lock(db, doc) is None:  # reviewed rows are never removed (Part 9)
         _delete_drafts(db, doc)
-    services._reconcile_alerts(db, doc, ("pipeline_error",), [], now)
+    services._reconcile_alerts(db, doc, RUN_ALERT_TYPES, [], now)
     if doc.status in ("uploaded", "processing"):  # never left mid-pipeline
         doc.status = "needs_review"
     doc.pipeline_error = None
@@ -257,7 +261,7 @@ def _record_error(db: Session, document_id: int, error: BaseException) -> None:
     doc.pipeline_error = message
     doc.pipeline_stop_reason = None
     doc.pipeline_finished_at = _now()
-    services._reconcile_alerts(db, doc, ("pipeline_error",), [(
+    services._reconcile_alerts(db, doc, RUN_ALERT_TYPES, [(
         "pipeline_error", "error",
         f"{doc.filename}: processing failed at step {doc.pipeline_step} ({message}). "
         f"Retry with POST /documents/{doc.id}/reprocess.",
