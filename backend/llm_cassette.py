@@ -98,6 +98,14 @@ class CassetteClient:
         return cassette_path(request, self.prompt_version, self.cassette_dir)
 
     def create_message(self, **params: Any) -> dict:
+        return self._call("create_message", params)
+
+    def stream_message(self, **params: Any) -> dict:
+        """Same cassette as create_message (streaming is transport, not part of the
+        request key); record mode streams from the real client."""
+        return self._call("stream_message", params)
+
+    def _call(self, method: str, params: dict) -> dict:
         request = to_jsonable(params)
         path = self.path_for(request)
         if self.mode == "replay":
@@ -105,7 +113,7 @@ class CassetteClient:
                 raise CassetteMissing(path)
             return json.loads(path.read_text("utf-8"))["response"]
 
-        response = to_jsonable(self.real_client.create_message(**params))
+        response = to_jsonable(getattr(self.real_client, method)(**params))
         cassette = {"prompt_version": self.prompt_version, "key": path.stem,
                     "request": request, "response": response}
         path.parent.mkdir(parents=True, exist_ok=True)

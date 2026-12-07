@@ -262,3 +262,55 @@ class Chunk(Base):
     char_start: Mapped[int | None] = mapped_column(Integer)
     char_end: Mapped[int | None] = mapped_column(Integer)
     created_at = created_at_col()
+
+
+# ---- Chat (Part 13) -------------------------------------------------------------------
+CHAT_ROLES = ("user", "assistant")
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at = created_at_col()
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)  # X-Reviewer
+
+
+class ChatMessage(Base):
+    """One user question or one assistant answer. JSON columns hold text:
+    citations_json (list of {document_id, page}), tool_calls_json (tool calls in
+    order, model call count, dropped history turns, prompt caching usage),
+    grounding_json (the Step 5 check result, always stored)."""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        CheckConstraint(_in("role", CHAT_ROLES), name="role"),
+        Index(None, "session_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("chat_sessions.id"), nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    citations_json: Mapped[str | None] = mapped_column(Text)
+    tool_calls_json: Mapped[str | None] = mapped_column(Text)
+    grounding_json: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)  # uncached input, summed over the turn's model calls
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    # Beyond the Part 13 column list: needed for the usage endpoint's cost estimate
+    # (cache tokens are priced differently) and its per-message tool call count.
+    tool_call_count: Mapped[int | None] = mapped_column(Integer)
+    cache_creation_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_read_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    created_at = created_at_col()
+
+
+class ChatEvalRun(Base):
+    __tablename__ = "chat_eval_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    prompt_version: Mapped[str] = mapped_column(Text, nullable=False)
+    run_at = mapped_column(DateTime(timezone=True), server_default=func.current_timestamp(), nullable=False)
+    passed: Mapped[int] = mapped_column(Integer, nullable=False)
+    failed: Mapped[int] = mapped_column(Integer, nullable=False)
+    details_json: Mapped[str] = mapped_column(Text, nullable=False)

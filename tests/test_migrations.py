@@ -14,6 +14,7 @@ EXPECTED_TABLES = {
     "funds", "investors", "holdings", "rounds",
     "documents", "document_pages", "transactions", "transaction_edits", "statements", "alerts",
     "chunks", "chunks_fts",  # Part 12; the FTS5 shadow tables chunks_fts_* are left out below
+    "chat_sessions", "chat_messages", "chat_eval_runs",  # Part 13
 }
 FTS_SHADOW = {"chunks_fts_data", "chunks_fts_idx", "chunks_fts_docsize", "chunks_fts_config"}
 
@@ -167,3 +168,16 @@ def test_retrieval_migration_creates_fts_and_triggers_and_reverts(db_path):
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'chunks%'").fetchone()[0] == 0
         assert conn.execute("SELECT filename FROM documents").fetchall() == [("a.pdf",)]
+
+
+def test_chat_tables_constraints(db_path):
+    """Part 13: chat_messages.role is CHECKed and session_id references chat_sessions."""
+    run(ALEMBIC + ["upgrade", "head"], db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO chat_sessions (created_by) VALUES ('Dana')")
+        conn.execute("INSERT INTO chat_messages (session_id, role, content) VALUES (1, 'user', 'hi')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO chat_messages (session_id, role, content) VALUES (1, 'system', 'x')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO chat_messages (session_id, role, content) VALUES (99, 'user', 'x')")

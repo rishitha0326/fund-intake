@@ -25,6 +25,12 @@ class LLMClient:
     def create_message(self, **params: Any):
         return self._client.messages.create(**params)
 
+    def stream_message(self, **params: Any):
+        """Stream the response (no HTTP timeout on long generations) and return the
+        final Message, the same object create_message returns."""
+        with self._client.messages.stream(**params) as stream:
+            return stream.get_final_message()
+
 
 def get_client() -> LLMClient:
     key = config.ANTHROPIC_API_KEY

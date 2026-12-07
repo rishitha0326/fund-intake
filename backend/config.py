@@ -58,3 +58,27 @@ TODAY_OVERRIDE = _optional_date("TODAY_OVERRIDE")
 FUND_FUZZY_THRESHOLD = float(os.getenv("FUND_FUZZY_THRESHOLD", "92"))
 INVESTOR_FUZZY_THRESHOLD = float(os.getenv("INVESTOR_FUZZY_THRESHOLD", "90"))
 MATCH_TIE_MARGIN = float(os.getenv("MATCH_TIE_MARGIN", "3"))
+
+# ---- Chat agent (Part 13) ---------------------------------------------------------
+CHAT_MODEL = os.getenv("CHAT_MODEL", "claude-sonnet-5-5")
+CHAT_MAX_TOKENS = int(os.getenv("CHAT_MAX_TOKENS", "16000"))  # thinking counts toward it; answers are short
+# live: the real API (the app). replay: cassettes only, never the API (eval, default
+# for run_eval.py). record: real API + write cassettes, needs RECORD_CASSETTES=1.
+CHAT_CLIENT_MODE = os.getenv("CHAT_CLIENT_MODE", "live")
+CHAT_CASSETTE_DIR = os.getenv("CHAT_CASSETTE_DIR", os.path.join(_REPO_ROOT, "tests", "chat_eval", "cassettes"))
+CHAT_MAX_TOOL_ROUNDS = 6
+CHAT_HISTORY_TURNS = 10
+CHAT_MAX_MESSAGE_CHARS = 2000
+CHAT_MAX_TURNS_PER_SESSION = 100
+CHAT_RETRY_DELAY_SECONDS = 2.0
+
+# Prices in USD per million tokens, used only for GET /chat/usage estimates.
+# Checked 2026-12-06 on https://platform.claude.com/docs/en/about-claude/pricing
+# (Claude Sonnet 5.5: input $2, 5-minute cache write $2.50, cache hit $0.10
+# (0.05x input), output $10; no long-context surcharge). Re-check before relying
+# on the estimate.
+CHAT_PRICES_CHECKED_ON = "2026-12-06"
+CHAT_PRICES_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing"
+CHAT_PRICES_USD_PER_MTOK = {
+    "claude-sonnet-5-5": {"input": "2.00", "cache_write_5m": "2.50", "cache_read": "0.10", "output": "10.00"},
+}

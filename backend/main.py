@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from database import get_db, init_db
 from models import Document, Fund, Holding, Investor
 from money import from_cents
-from routers import dashboard, documents, review, search
+from routers import chat, dashboard, documents, review, search
 
 
 @asynccontextmanager
@@ -34,6 +34,7 @@ app.include_router(documents.router)
 app.include_router(review.router)
 app.include_router(dashboard.router)
 app.include_router(search.router)
+app.include_router(chat.router)
 
 
 @app.get("/health")

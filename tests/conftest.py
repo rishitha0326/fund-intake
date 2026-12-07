@@ -115,6 +115,23 @@ def fake_extraction(request, monkeypatch):
     yield holder
 
 
+@pytest.fixture(autouse=True)
+def fake_chat(request, monkeypatch):
+    """The chat agent never reaches the real API in tests: agent.client.get_chat_client
+    returns fake_chat.client (a ScriptedChatClient with an empty script, which fails
+    if called). Tests set fake_chat.client to script the model."""
+    if request.node.get_closest_marker("live"):
+        yield None
+        return
+    from agent import client as chat_client
+    from fakes_chat import ScriptedChatClient
+
+    holder = type("FakeChat", (), {})()
+    holder.client = ScriptedChatClient()
+    monkeypatch.setattr(chat_client, "get_chat_client", lambda *a, **k: holder.client)
+    yield holder
+
+
 def seed_reference_data(engine):
     """The Part 0 sample funds, investors and holdings (seed.py). The Granite
     golden fixtures name Granite Peak III and Alder Family Trust (ACC-1001), so
