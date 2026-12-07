@@ -1,6 +1,7 @@
 """Part 11 API additions: alert filters, resolve with X-Reviewer, /health."""
 from datetime import datetime, timezone
 
+from conftest import without_reviewer
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -27,7 +28,7 @@ def env(tmp_path, storage_tmp):
             db.close()
 
     app.dependency_overrides[get_db] = _get_db
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-Reviewer": "tester"}) as client:
         yield client, Session
     app.dependency_overrides.clear()
     engine.dispose()
@@ -91,10 +92,11 @@ def test_alerts_bad_severity_is_422(env, alerts):
 
 def test_resolve_requires_reviewer(env, alerts):
     client, Session = env
-    for headers in ({}, {"X-Reviewer": "   "}):
-        r = client.post(f"/alerts/{alerts['fund']}/resolve", headers=headers)
-        assert r.status_code == 400
-        assert r.json() == {"detail": "X-Reviewer header is required"}
+    with without_reviewer(client):
+        for headers in ({}, {"X-Reviewer": "   "}):
+            r = client.post(f"/alerts/{alerts['fund']}/resolve", headers=headers)
+            assert r.status_code == 400
+            assert r.json() == {"detail": "X-Reviewer header is required"}
     with Session() as db:
         assert db.get(Alert, alerts["fund"]).resolved_at is None
 

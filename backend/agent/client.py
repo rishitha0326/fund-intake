@@ -15,7 +15,8 @@ def real_client():
     key = config.ANTHROPIC_API_KEY
     if not key:
         raise llm.MissingAPIKeyError("ANTHROPIC_API_KEY is not set. Add it to backend/.env or the environment.")
-    return llm.LLMClient(api_key=key, timeout=120.0, max_retries=0)
+    # Same timeout as every call site; run_turn retries once itself, so no retry here.
+    return llm.LLMClient(api_key=key, retry_once=False)
 
 
 def get_chat_client(mode: str | None = None):

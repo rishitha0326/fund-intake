@@ -115,5 +115,5 @@ def client(session_factory):
             db.close()
 
     app.dependency_overrides[get_db] = _db
-    yield TestClient(app)
+    yield TestClient(app, headers={"X-Reviewer": "tester"})
     app.dependency_overrides.clear()

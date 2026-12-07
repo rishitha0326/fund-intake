@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 import config
 import extractor
 import llm
+import usage
 import storage
 from classifier import SUPPORTED_TYPES, ClassificationResult, classify_document, decide_status
 from extraction_text import PageText, extract_pages
@@ -156,12 +157,16 @@ def classify_and_record(db: Session, doc: Document, pages: list[PageText], pdf_b
     """Classify, then store the status, classification fields and any alert in
     one transaction. A failed model call never loses the document: it goes to
     needs_review with a classification_failed alert so a reviewer can retry."""
+    recorder = None
     try:
-        result = classify_document(pages, pdf_bytes, llm.get_client())
+        recorder = usage.UsageRecorder(llm.get_client(), usage.classify_steps)
+        result = classify_document(pages, pdf_bytes, recorder)
     except Exception as e:  # network, API, missing key, or an unexpected SDK error
         log.warning("classification failed for document %s: %s", doc.id, type(e).__name__)
+        usage.append_entries(doc, recorder.entries if recorder else [])
         _record_failure(db, doc, e)
         return
+    usage.append_entries(doc, recorder.entries)
     _record_result(db, doc, result)
 
 
@@ -301,13 +306,17 @@ def extract_fields(db: Session, doc: Document, pages: list[PageText], pdf_bytes:
     """
     if has_current_extraction(doc):
         return False
+    recorder = None
     try:
-        result = extractor.extract_document(doc.doc_type, pages, pdf_bytes, extractor.get_extraction_client())
+        recorder = usage.UsageRecorder(extractor.get_extraction_client(), usage.extract_steps)
+        result = extractor.extract_document(doc.doc_type, pages, pdf_bytes, recorder)
         flatten_for_storage(result.extraction)  # money must convert to cents exactly; ValueError otherwise
     except Exception as e:
         log.warning("extraction failed for document %s: %s", doc.id, type(e).__name__)
+        usage.append_entries(doc, recorder.entries if recorder else [])
         _record_extraction_failure(db, doc, e)
         return True
+    usage.append_entries(doc, recorder.entries)
 
     now = datetime.now(timezone.utc)
     try:

@@ -130,6 +130,8 @@ class Document(Base):
     pipeline_error: Mapped[str | None] = mapped_column(Text)  # uncaught exception message only
     pipeline_stop_reason: Mapped[str | None] = mapped_column(Text)  # why it ended early
     pipeline_finished_at = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
+    # Part 15: one JSON entry per model call (usage.UsageRecorder). No message content.
+    model_usage_json: Mapped[str | None] = mapped_column(Text)
     created_at = created_at_col()
     updated_at = updated_at_col()
 

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import config
 from chat_helpers import chat_env  # noqa: F401
+from conftest import without_reviewer
 from database import get_db
 from fakes_chat import ScriptedChatClient, text, tool_use
 from main import app
@@ -28,7 +29,7 @@ def api(chat_env, monkeypatch):
             db.close()
 
     app.dependency_overrides[get_db] = _db
-    yield TestClient(app), chat_env
+    yield TestClient(app, headers={"X-Reviewer": "tester"}), chat_env
     app.dependency_overrides.clear()
 
 
@@ -135,9 +136,10 @@ def test_29_usage_totals_without_content(api, fake_chat):
 
 def test_writes_need_x_reviewer(api):
     client, _ = api
-    assert client.post("/chat/sessions").status_code == 400
-    sid = client.post("/chat/sessions", headers=H).json()["id"]
-    assert client.post(f"/chat/sessions/{sid}/messages", json={"content": "hi"}).status_code == 400
+    with without_reviewer(client):
+        assert client.post("/chat/sessions").status_code == 400
+        sid = client.post("/chat/sessions", headers=H).json()["id"]
+        assert client.post(f"/chat/sessions/{sid}/messages", json={"content": "hi"}).status_code == 400
     assert client.post("/chat/sessions/999/messages", json={"content": "hi"}, headers=H).status_code == 404
     assert client.get("/chat/sessions/999/messages").status_code == 404
 

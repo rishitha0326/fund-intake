@@ -7,7 +7,7 @@ There is no login: this is a local tool.
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -19,19 +19,7 @@ from routers.documents import _alert, _doc_summary, _get_or_404, _statement, _tr
 
 router = APIRouter()
 
-MAX_REVIEWER_CHARS = 80
-
-
-def reviewer_name(x_reviewer: str | None = Header(default=None)) -> str:
-    name = (x_reviewer or "").strip()
-    if not name:
-        raise HTTPException(400, "X-Reviewer header is required")
-    if len(name) > MAX_REVIEWER_CHARS:
-        raise HTTPException(400, f"X-Reviewer must be at most {MAX_REVIEWER_CHARS} characters")
-    return name
-
-
-Reviewer = Annotated[str, Depends(reviewer_name)]
+from routers.deps import MAX_REVIEWER_CHARS, Reviewer, reviewer_name  # noqa: E402,F401  (re-exported)
 
 
 def _raise(e: review.ReviewError):

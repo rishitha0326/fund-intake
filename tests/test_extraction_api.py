@@ -33,7 +33,7 @@ def env(tmp_path, storage_tmp):
             db.close()
 
     app.dependency_overrides[get_db] = _db
-    yield TestClient(app), Session
+    yield TestClient(app, headers={"X-Reviewer": "tester"}), Session
     app.dependency_overrides.clear()
 
 

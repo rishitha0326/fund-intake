@@ -13,3 +13,4 @@ frontend/dist/
 storage/
 test-results/
 playwright-report/
+backups/

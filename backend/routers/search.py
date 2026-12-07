@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database import get_db
+from routers.deps import RequireReviewer
 from models import DOC_TYPES, Chunk, Document
 from retrieval.indexing import index_document
 from retrieval.search import DEFAULT_LIMIT, SearchFilters, sanitize_query, search_chunks
@@ -39,7 +40,7 @@ def search(q: str = "", fund_id: int | None = None, holding_id: int | None = Non
     return {"query": sanitize_query(q), "hits": [h.to_dict() for h in hits]}
 
 
-@router.post("/documents/{document_id}/index")
+@router.post("/documents/{document_id}/index", dependencies=RequireReviewer)
 def reindex_document(document_id: int, db: Session = Depends(get_db)):
     """Rebuild the document's chunks. Allowed in any status: the index never
     touches the ledger."""

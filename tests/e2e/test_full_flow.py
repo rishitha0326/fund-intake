@@ -178,8 +178,15 @@ def test_5_rejected_row_does_not_count(reviewer_page: Page, fixture_dir, api):
 # ---- 6 ---------------------------------------------------------------------------
 
 def test_6_resolve_unmatched_fund_alert(page: Page, fixture_dir, api):
-    # No saved reviewer: this test enters the name in the top bar.
+    # No saved reviewer: every write needs one (Part 15), so the upload asks for the
+    # name first; this test enters it in the top bar.
     path, _ = write_fixture(fixture_dir, "capital_call_cedar")  # its fund is not in the seed
+    page.goto("/#/upload")
+    page.get_by_test_id("file-input").set_input_files(str(path))
+    expect(page.get_by_test_id("upload-reviewer-needed")).to_contain_text("Enter your name")
+    expect(page.get_by_test_id("upload-row")).to_have_count(0)
+    page.get_by_test_id("reviewer-input").fill("Dana Reviewer")
+    page.get_by_test_id("reviewer-save").click()
     row, result = upload(page, path)
     assert result == "Needs review"
     expect(row.get_by_test_id("upload-result-detail")).to_contain_text("Fund not recognized")
@@ -190,11 +197,6 @@ def test_6_resolve_unmatched_fund_alert(page: Page, fixture_dir, api):
     alert_row = page.locator(f"[data-testid=alert-row][data-alert-id='{alert['id']}']")
     expect(alert_row.get_by_test_id("alert-type")).to_have_text("Fund not recognized")
 
-    # Resolve needs a reviewer name.
-    alert_row.get_by_test_id("alert-resolve").click()
-    expect(page.get_by_test_id("alerts-error")).to_contain_text("Enter your name")
-    page.get_by_test_id("reviewer-input").fill("Dana Reviewer")
-    page.get_by_test_id("reviewer-save").click()
     alert_row.get_by_test_id("alert-resolve").click()
 
     expect(alert_row).to_have_count(0)

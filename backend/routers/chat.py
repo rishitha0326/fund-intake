@@ -182,18 +182,28 @@ def _cost(rows) -> tuple[Decimal | None, list[str]]:
     return total, sorted(unpriced)
 
 
+def parse_since(since: str | None) -> date | None:
+    if not since:
+        return None
+    try:
+        return date.fromisoformat(since)
+    except ValueError:
+        raise HTTPException(422, f"since must be an ISO date (YYYY-MM-DD), got {since!r}")
+
+
 @router.get("/usage")
 def usage(since: str | None = None, db: Session = Depends(get_db)):
     """Totals over assistant messages created on or after `since` (UTC date). No content."""
+    return chat_usage_totals(db, parse_since(since))
+
+
+def chat_usage_totals(db: Session, start: date | None) -> dict:
+    since = start.isoformat() if start else None
     q = select(ChatMessage.model, ChatMessage.input_tokens, ChatMessage.output_tokens,
                ChatMessage.cache_creation_input_tokens, ChatMessage.cache_read_input_tokens,
                ChatMessage.latency_ms, ChatMessage.tool_call_count, ChatMessage.grounding_json
                ).where(ChatMessage.role == "assistant")
-    if since:
-        try:
-            start = date.fromisoformat(since)
-        except ValueError:
-            raise HTTPException(422, f"since must be an ISO date (YYYY-MM-DD), got {since!r}")
+    if start:
         q = q.where(ChatMessage.created_at >= datetime.combine(start, dtime.min))
     rows = db.execute(q).all()
     cost, unpriced = _cost([(r[0], r[1], r[2], r[3], r[4]) for r in rows])
@@ -208,6 +218,7 @@ def usage(since: str | None = None, db: Session = Depends(get_db)):
         "cache_read_input_tokens": sum(r[4] or 0 for r in rows),
         "tool_calls": sum(r.tool_call_count or 0 for r in rows),
         "estimated_cost_usd": f"{cost:.6f}",
+        "estimated_cost_usd_per_turn": f"{cost / len(rows):.6f}" if rows else None,  # Part 15
         "unpriced_models": unpriced,
         "median_latency_ms": int(statistics.median(latencies)) if latencies else None,
         "repaired_answers": statuses.count("repaired") + statuses.count("unverified"),

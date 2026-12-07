@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 import config
 import review
-from conftest import seed_reference_data
+from conftest import without_reviewer, seed_reference_data
 from database import get_db, init_db
 from fakes_llm import FakeLLM
 from fixtures import GOLDEN_FIXTURES
@@ -40,7 +40,7 @@ def env(tmp_path, storage_tmp, monkeypatch, fake_llm, fake_extraction):
             db.close()
 
     app.dependency_overrides[get_db] = _db
-    yield TestClient(app), Session
+    yield TestClient(app, headers={"X-Reviewer": "tester"}), Session
     app.dependency_overrides.clear()
 
 
@@ -113,11 +113,12 @@ def test_1_every_write_endpoint_needs_x_reviewer(env):
         ("post", f"/statements/{st_id}/reject", {"reason": "x"}),
         ("post", f"/documents/{doc_id}/approve-all", None),
     ]
-    for headers in ({}, {"X-Reviewer": ""}, {"X-Reviewer": "   "}):
-        for method, url, body in writes:
-            r = client.request(method.upper(), url, json=body, headers=headers)
-            assert r.status_code == 400, (method, url, headers, r.text)
-            assert r.json() == {"detail": "X-Reviewer header is required"}
+    with without_reviewer(client):
+        for headers in ({}, {"X-Reviewer": ""}, {"X-Reviewer": "   "}):
+            for method, url, body in writes:
+                r = client.request(method.upper(), url, json=body, headers=headers)
+                assert r.status_code == 400, (method, url, headers, r.text)
+                assert r.json() == {"detail": "X-Reviewer header is required"}
     r = client.post(f"/transactions/{call.id}/approve", headers={"X-Reviewer": "x" * 81})
     assert r.status_code == 400
     # Nothing changed.

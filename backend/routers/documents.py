@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ import config
 import pipeline
 import storage
 from database import get_db
+from routers.deps import RequireReviewer, Reviewer
 from models import SEVERITIES, TXN_STATUSES, TXN_TYPES, Alert, Document, DocumentPage, Statement, Transaction
 from money import from_cents
 from pydantic import BaseModel
@@ -173,7 +174,7 @@ def _get_or_404(db: Session, model, id_: int):
     return obj
 
 
-@router.post("/documents", status_code=202)
+@router.post("/documents", status_code=202, dependencies=RequireReviewer)
 async def upload_document(background_tasks: BackgroundTasks, file: UploadFile = File(...),
                           db: Session = Depends(get_db)):
     # Read one byte past the limit so oversize files are rejected without reading them whole.
@@ -208,7 +209,7 @@ async def upload_document(background_tasks: BackgroundTasks, file: UploadFile = 
     }
 
 
-@router.post("/documents/{document_id}/classify")
+@router.post("/documents/{document_id}/classify", dependencies=RequireReviewer)
 def classify_existing_document(document_id: int, db: Session = Depends(get_db)):
     doc = _get_or_404(db, Document, document_id)
     try:
@@ -221,7 +222,7 @@ def classify_existing_document(document_id: int, db: Session = Depends(get_db)):
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_classification(doc)}
 
 
-@router.post("/documents/{document_id}/extract")
+@router.post("/documents/{document_id}/extract", dependencies=RequireReviewer)
 def extract_existing(document_id: int, db: Session = Depends(get_db)):
     doc = _get_or_404(db, Document, document_id)
     try:
@@ -234,7 +235,7 @@ def extract_existing(document_id: int, db: Session = Depends(get_db)):
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, "skipped": not ran, **_extraction(doc)}
 
 
-@router.post("/documents/{document_id}/validate")
+@router.post("/documents/{document_id}/validate", dependencies=RequireReviewer)
 def validate_existing(document_id: int, db: Session = Depends(get_db)):
     doc = _get_or_404(db, Document, document_id)
     try:
@@ -253,7 +254,7 @@ def get_validation(document_id: int, db: Session = Depends(get_db)):
     return {"id": doc.id, "status": doc.status, **_validation(doc)}
 
 
-@router.post("/documents/{document_id}/match")
+@router.post("/documents/{document_id}/match", dependencies=RequireReviewer)
 def match_existing(document_id: int, db: Session = Depends(get_db)):
     doc = _get_or_404(db, Document, document_id)
     try:
@@ -278,7 +279,7 @@ class MatchOverride(BaseModel):
     round_id: int | None = None
 
 
-@router.post("/documents/{document_id}/match/override")
+@router.post("/documents/{document_id}/match/override", dependencies=RequireReviewer)
 def override_document_match(document_id: int, body: MatchOverride, db: Session = Depends(get_db)):
     doc = _get_or_404(db, Document, document_id)
     try:
@@ -291,7 +292,7 @@ def override_document_match(document_id: int, body: MatchOverride, db: Session =
     return {"id": doc.id, "status": doc.status, "doc_type": doc.doc_type, **_match(doc)}
 
 
-@router.post("/documents/{document_id}/reprocess", status_code=202)
+@router.post("/documents/{document_id}/reprocess", status_code=202, dependencies=RequireReviewer)
 def reprocess_document(document_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Rerun the whole pipeline in the background. 409 if anything is posted."""
     doc = _get_or_404(db, Document, document_id)
@@ -388,8 +389,10 @@ def get_document_file(document_id: int, db: Session = Depends(get_db)):
     path = storage.absolute_path(doc.storage_path) if doc.storage_path else None
     if path is None or not path.is_file():
         raise HTTPException(404, f"File for document {document_id} is missing from storage")
-    # inline so the review screen can show it in an iframe (Part 9)
-    return FileResponse(path, media_type="application/pdf", filename=doc.filename,
+    # inline so the review screen can show it in an iframe (Part 9). The download
+    # name is the last part of the stored filename only (Part 15): no "../" in the header.
+    download_name = doc.filename.replace("\\", "/").rsplit("/", 1)[-1] or "document.pdf"
+    return FileResponse(path, media_type="application/pdf", filename=download_name,
                         content_disposition_type="inline")
 
 
@@ -410,12 +413,9 @@ def list_alerts(severity: str | None = None, type: str | None = None, document_i
 
 
 @router.post("/alerts/{alert_id}/resolve")
-def resolve_alert(alert_id: int, x_reviewer: str | None = Header(default=None), db: Session = Depends(get_db)):
+def resolve_alert(alert_id: int, reviewer: Reviewer, db: Session = Depends(get_db)):
     """Part 11: needs X-Reviewer (same rule as the review endpoints); the name goes
     to resolved_by. Resolving an already resolved alert changes nothing."""
-    from routers.review import reviewer_name  # routers.review imports this module
-
-    reviewer = reviewer_name(x_reviewer)
     alert = _get_or_404(db, Alert, alert_id)
     if alert.resolved_at is None:
         alert.resolved_at = datetime.now(timezone.utc)

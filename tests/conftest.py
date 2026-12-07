@@ -142,3 +142,19 @@ def seed_reference_data(engine):
 
     with Session(engine) as db:
         seed_session(db)
+
+
+# ---- Part 15: every write endpoint needs X-Reviewer ------------------------------
+# Test clients send {"X-Reviewer": "tester"} by default (TestClient(app, headers=...)).
+# without_reviewer(client) removes that default for a block, to test the 400.
+from contextlib import contextmanager  # noqa: E402
+
+
+@contextmanager
+def without_reviewer(client):
+    saved = client.headers.pop("X-Reviewer", None)
+    try:
+        yield client
+    finally:
+        if saved is not None:
+            client.headers["X-Reviewer"] = saved

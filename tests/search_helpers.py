@@ -36,7 +36,7 @@ def search_env(tmp_path, storage_tmp, monkeypatch, fake_llm, fake_extraction):
     fake_llm.client = fake
     fake_extraction.client = fake
     app.dependency_overrides[get_db] = _db
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Reviewer": "tester"})
     docs = {}
     for name, generator in GOLDEN_FIXTURES.items():
         pdf, _ = generator()

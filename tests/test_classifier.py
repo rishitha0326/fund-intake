@@ -54,7 +54,7 @@ def env(tmp_path, storage_tmp):
             db.close()
 
     app.dependency_overrides[get_db] = _get_db
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-Reviewer": "tester"}) as client:
         yield client, Session
     app.dependency_overrides.clear()
     engine.dispose()

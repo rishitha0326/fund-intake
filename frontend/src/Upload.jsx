@@ -2,7 +2,7 @@
 // then polled every 2 s until the pipeline finishes, the document is rejected,
 // or 60 s pass.
 import { useEffect, useRef, useState } from 'react'
-import { alertLabel, docTypeLabel, get, notifyChanged, request, useApi, utcDate } from './api.js'
+import { alertLabel, docTypeLabel, get, notifyChanged, request, useApi, useReviewer, utcDate } from './api.js'
 import { Async, StatusBadge } from './ui.jsx'
 
 export const STEP_LABELS = {
@@ -105,6 +105,8 @@ export default function Upload() {
   const [rows, setRows] = useState([])
   const [dragging, setDragging] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [needName, setNeedName] = useState(false)
+  const reviewer = useReviewer()
   const queue = useRef(Promise.resolve())
   const alive = useRef(true)
   const inputRef = useRef(null)
@@ -173,6 +175,12 @@ export default function Upload() {
   }
 
   const addFiles = (fileList) => {
+    // Every write needs X-Reviewer (Part 15), uploads included.
+    if (!reviewer) {
+      setNeedName(true)
+      return
+    }
+    setNeedName(false)
     const files = [...fileList]
     const added = files.map((f) => ({
       key: nextKey++, name: f.name, file: f, phase: 'waiting',
@@ -194,6 +202,7 @@ export default function Upload() {
   return (
     <>
       <h1>Upload</h1>
+      {needName && !reviewer && <p className="banner banner-error" role="alert" data-testid="upload-reviewer-needed">✕ Enter your name in the top bar first. It is recorded with each upload.</p>}
       <div
         className={`dropzone ${dragging ? 'dropzone-active' : ''}`}
         data-testid="dropzone"
