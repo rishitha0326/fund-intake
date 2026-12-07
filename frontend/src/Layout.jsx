@@ -78,7 +78,10 @@ export default function Layout({ page, showAsOf, asOf, setAsOf, children }) {
   return (
     <div className="layout">
       <nav data-testid="nav">
-        <div className="brand">Fund Intake</div>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">FI</span>
+          <span className="brand-text">Fund Intake<span className="brand-sub">Fund operations</span></span>
+        </div>
         {NAV.map(([key, label]) => (
           <a key={key} href={`#/${key}`} data-testid={`nav-${key}`} className={page === key ? 'active' : ''}
             aria-current={page === key ? 'page' : undefined}>
